@@ -165,3 +165,117 @@ proof it runs elsewhere.
   `.env` is ignored so API keys can't be committed by accident.
 - **LICENSE:** MIT, matching `pyproject.toml`, for a public research repo. The package author field lists your name
   only, without your email, since the repo will be public.
+
+## D10 — Cards as rank-count vectors (Phase 1)
+
+**How it works:** a hand, the pile or a play is a tuple of counts per rank. In mini8 (ranks A, 2, 3, 4),
+`(2, 1, 0, 0)` means "A A 2". Playing cards is subtraction from the hand and addition to the pile
+(`cards.sub`, `cards.add`). Listing every possible play of k cards (`cards.sub_multisets`) uses
+`itertools.combinations_with_replacement` over the ranks held, keeping only combinations the hand can cover.
+
+**Why not a list of card objects with suits:** suits never matter in Bluff. With suits, "A♠ A♥" and "A♥ A♠" would be
+different states that mean the same thing. That would multiply the number of states for no information, and make
+the game tree CFR has to solve several times bigger. Count vectors make equivalent states identical, so they're
+merged for free. They're also small, immutable and hashable, so they work as dict keys for strategy tables.
+
+**Performance note:** the first version generated plays with a recursive Python function. Profiling showed 90% of
+the time went there in the full game: a hand that picked up the pile can hold 30+ cards and thousands of possible
+plays. Switching to `itertools` (written in C), and checking a single action directly instead of listing every
+legal action (`is_legal`), made full-game simulation 2.5× faster. A property test checks that `is_legal` always
+agrees with `legal_actions`.
+
+## D11 — Immutable states and pure `apply(state, action) -> new_state`
+
+**How it works:** `GameState` is a frozen dataclass. `apply` never modifies a state; it returns a new one built with
+`dataclasses.replace`. A game is the sequence of states s0 → s1 → s2 …
+
+**Why:**
+- **CFR and best-response code walk the game tree:** from one state they try *every* action and recurse. With
+  mutable state you'd have to undo each move exactly, which is a classic source of bugs. With immutable states you
+  just keep the parent.
+- **Safe to share:** players, the logger and the labeller all look at the same state object, and none of them can
+  corrupt it.
+- **Easy to test:** `apply` is a pure function, so a test is "this state + this action → that state".
+
+*Cost:* copying tuples on each move is slower than mutating in place. It's negligible for MiniBluff. If CFR on mini10
+needs more speed, the OpenSpiel wrapper can cache states or we can optimise the hot path. Correctness comes first.
+
+**Every decision is an explicit action**, including "decline to challenge" and a forced pass. Nothing happens
+automatically between actions. That makes the engine a textbook *extensive-form game* (a tree of decision nodes),
+which is exactly what OpenSpiel expects in Phase 2. It also means every challenge decision gets logged and labelled,
+which the call-rate analysis needs.
+
+## D12 — Config as a validated pydantic model; states as plain dataclasses
+
+- **`RulesConfig` uses pydantic**, because configs come from YAML files and users. Pydantic checks types and
+  ranges (`num_players` 2–6) and runs our cross-field rules: deck large enough to deal, `min_play ≤ max_play`, and
+  two-player games must have dead cards. A typo like `max_turn:` is rejected (`extra="forbid"`) instead of silently
+  ignored. `get_config("mini8", max_turns=14)` re-validates the overrides. That's how the "cap + 4" robustness runs
+  will be made.
+- **Game states use plain frozen dataclasses**, because states are created millions of times inside game loops and
+  CFR, and pydantic's validation on every construction would be slow. States are only ever built by our own
+  trusted code. The deal is validated once in `new_game` (right number of cards, each rank exactly `num_suits`
+  times).
+
+## D13 — Rule decisions the spec left open
+
+| Question | Decision | Reason |
+|---|---|---|
+| What does `allow_single_final=off` mean? | A player with fewer than `min_play` cards can only pass; they can still challenge | Gives the switch a real effect. "On" generalises the spec's "plays it alone" to any short hand. Games still end via the turn cap |
+| Does a pass advance the sequence rank? | No | A pass makes no claim, so the next player claims the same rank |
+| Which turns count toward `max_turns`? | Plays and passes. Challenge decisions aren't turns | Matches the spec's "turn" and the mini caps (8/10/12 plays) |
+| same_rank: what counts as "everyone else passed"? | `num_players − 1` passes in a row since the last play | Stuck players' passes count too |
+| Is a same_rank bluff "forced" if passing was possible? | No. Forced means no *honest* option, and passing is honest | Keeps "forced" meaning "lying was unavoidable" |
+| Turn order and seats | Player 0 starts; seat effects are removed later by duplicate deals with seats swapped | Keeps the engine simple; fairness is handled in evaluation |
+
+## D14 — Ground-truth labels, observations and testing strategy
+
+**Labels** (`labels.py`): before each decision we record, from the *full* state, what the analysis needs:
+- `is_lie`: any card off-rank.
+- `forced`: no honest option.
+- `claim_was_lie`: for challenge decisions, the truth of the claim being judged, so call accuracy can be scored.
+- `certain_lie`: your own hand plus the claim size exceed the number of copies in the deck, as in "I hold both Aces
+  and they claimed one". This is the calling-side version of a forced bluff.
+
+Labels use hidden information, so they live in a separate record that's never shown to players.
+
+**Observations** (`observation.py`) are built field by field from public state plus the viewer's own hand. The pending
+claim shows how many cards and which rank, never the cards themselves. A property test moves a card between an
+opponent's hand and the dead cards and checks the viewer's observation is unchanged. Any accidental leak of hidden
+information fails that test.
+
+**Testing strategy:** three layers, each catching different bugs.
+1. **Hand-written scenarios** (`test_engine_rules.py`): one per rule and per config switch, written *before* the
+   engine. They caught two mistakes in my own scenarios. Both times the engine was right: a player who played their
+   last two cards correctly *won* rather than continuing. Writing tests first forces you to think about what should
+   happen before seeing what does.
+2. **Property tests with hypothesis** (`test_engine_properties.py`): random configs (2–4 players, 1–3 suits, every
+   switch combination) × random games, checking invariants at every step: cards conserved, game ends by the cap,
+   zero-sum rewards, deterministic replay, no information leaks, `is_legal` agrees with `legal_actions`.
+3. **Soak test** (`scripts/soak_engine.py`): 100k random games per preset config across all CPU cores, with every
+   invariant checked at every step. A failure prints its seed, which replays the exact game.
+
+*Why random agents for testing:* a uniformly random player tries moves no sensible player would, such as challenging
+everything, bluffing with every card, or getting stuck. That's exactly the kind of odd path where rule bugs hide.
+
+## D15 — Phase 1 review (ECC `python-reviewer` agent)
+
+A separate reviewer agent traced the engine against the rules. It found **no rule, information-leak, label or
+determinism bugs**. It raised three low-severity hardening points, all fixed:
+- `observe(state, -1)` would have silently returned the last seat's hand, because Python allows negative indexing.
+  It now raises. That matters once the MCP server passes player numbers from outside.
+- `play_game(initial_state=...)` now rejects a mid-game state or a config mismatch. Otherwise the log would record
+  the wrong "deal".
+- `label_decision` accepts the already-computed legal actions, so the game loop doesn't list them twice.
+
+It also listed ten untested edge cases. They're now in `tests/test_engine_edge_cases.py`:
+- same_rank pass counting and set-aside leader
+- stuck players in same_rank
+- challenge order wrapping around a 4-player table
+- winning on the final turn beats a draw
+- JSONL round-trip with a non-zero first player
+- the invariant checker detecting deliberately broken states. A checker that can never fail proves nothing.
+
+**Why an independent reviewer:** the same mind that wrote the code tends to repeat its own assumptions when
+reviewing it. A fresh agent with only the rules and the code reads it the way a stranger would. That's the role
+code review plays on a team.

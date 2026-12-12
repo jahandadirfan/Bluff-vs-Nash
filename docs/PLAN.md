@@ -13,8 +13,9 @@ Machine: M1 Pro, 32 GB, 8 cores — every phase except hosted-API runs and optio
    and best response run on that table. Game logs still give bluff/call rates and win rates.
 3. **Forced vs. voluntary bluffs must be labelled explicitly.** A bluff is *forced* when the hand holds fewer cards of
    the required rank than the minimum play size; otherwise *voluntary*. This also matters for probes (edit 5).
-4. **`allow_single_final = off` needs a rule** for a player stuck with fewer cards than the minimum play (proposed: they
-   must play all remaining cards). Without it the full game can deadlock.
+4. **`allow_single_final` defined precisely** (decided in Phase 1, D13). On: a hand smaller than `min_play` may
+   be played out whole, which is the spec's "last card plays alone" generalised. Off: a player with fewer than
+   `min_play` cards can only pass, and can still challenge. Games still end, via the turn cap.
 5. **Probe baseline must beat the forced-bluff shortcut.** Many lies are forced and trivially predictable from the hand.
    Headline AUROC is reported on *voluntary decision points only*, plus versus a state-only logistic regression.
 6. **Pin Python 3.12** (via `uv`); OpenSpiel wheels lag new Python releases. Local machine only has 3.14.

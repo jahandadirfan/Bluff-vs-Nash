@@ -47,6 +47,9 @@ select = [
     "N",        # naming
     "PT",       # pytest style
 ]
+ignore = [
+    "N812",     # allow `from bluffnash.engine import cards as C` (short module alias)
+]
 
 [tool.mypy]
 python_version = "3.12"
