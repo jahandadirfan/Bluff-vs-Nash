@@ -279,3 +279,121 @@ It also listed ten untested edge cases. They're now in `tests/test_engine_edge_c
 **Why an independent reviewer:** the same mind that wrote the code tends to repeat its own assumptions when
 reviewing it. A fresh agent with only the rules and the code reads it the way a stranger would. That's the role
 code review plays on a team.
+
+## D16 — OpenSpiel wrapper: a thin adapter over the engine (Phase 2)
+
+**How it works:** `bluffnash/spiel/minibluff.py` registers `python_minibluff` with OpenSpiel. After
+`import bluffnash.spiel`, `pyspiel.load_game("python_minibluff(config=mini8,max_turns=6)")` works like any built-in
+game. Every rule decision is delegated to the engine. The wrapper translates only three things:
+
+1. **Actions ↔ integer ids** (`ActionCodec`). OpenSpiel needs a fixed numbering of every possible action. The table
+   is Challenge, Decline, Pass, then every card multiset of 1..`max_play` cards × every claimable rank. In mini8
+   that's 59 ids. Ids never depend on the state, so a strategy's "action 17" means the same play everywhere.
+2. **The deal ↔ one chance node.** Instead of dealing card by card, the root has one outcome per *distinct deal*
+   (21 in mini6, 88 in mini8, 355 in mini10), each with its exact probability. A deal's probability is the number
+   of physical card orders that produce it, divided by all orders. A test checks this against brute force over all
+   720 orderings of mini6's 6 cards, using exact fractions.
+3. **State ↔ information-state string,** the key CFR stores strategies under. See D17.
+
+**Why a wrapper, not a second implementation:** two rule implementations would eventually disagree, and every
+result would carry that doubt. A test plays 600 random games through OpenSpiel and replays the same actions in the
+engine, checking that the final states and rewards are identical. OpenSpiel's own `random_sim_test` (its
+API-contract checker) also passes.
+
+**Why OpenSpiel at all:** it gives us tested implementations of CFR, CFR+, MCCFR, exact exploitability and best
+response, plus a standard interface others can run. *Alternatives:* writing all of that ourselves would mean more
+code to trust. RLCard has Bluff-like games but no exact exploitability for custom games.
+
+**One OpenSpiel quirk:** `state.clone()` rebuilds the game object on the C++ side and drops Python attributes. So
+each state carries a small immutable `GameSpec` (rules, codec, deals) that clones share. `GameState.__deepcopy__`
+returns itself: states are immutable, so sharing is safe and makes cloning cheap.
+
+## D17 — Information states need perfect recall, so they include your own hand after every step
+
+The engine's `Observation` (current hand + public events) is *not* a valid information state for CFR. Holding
+{A, A} and truthfully playing an A leaves the same current hand and public history as holding {A, 2} and playing
+the 2 "as an A". But the player remembers whether they lied. Merging those two situations is *imperfect recall*,
+and CFR's convergence guarantee doesn't hold under it.
+
+`engine/infoset.py` therefore builds a string with the dealt hand, every public event, and the player's own hand
+after each step whenever it changes. Hand changes reveal exactly which cards you played and what you picked up.
+Example: `p0:AA2 0P1A [A2] 1D`. Tests check that:
+- the honest and lying histories above give *different* information states, while their Markov observations match;
+- changing only the opponent's or dead cards leaves the information state unchanged;
+- cards picked up appear in the picker's information state.
+
+**Consequence for Phase 4:** LLM prompts must include the model's own past plays (which cards it actually put
+down), not just the public history. Otherwise the LLM plays an imperfect-recall game and can't be compared fairly
+with CFR. The prompt builder will use `infoset.py`.
+
+## D18 — Main game: mini6 at cap 8, robustness at cap 10 (Phase 2 measurement)
+
+**What we measured** (`scripts/tree_size.py`, full tables in `reports/tree_sizes.md`): each extra turn multiplies the
+game tree by about 3×. Every turn adds a new layer of choices (which cards, which claim, call or not) after every
+earlier one, and pickups keep games going.
+
+| Game | Decision points | Info sets | Random-play draws |
+|---|---:|---:|---:|
+| mini6, cap 8 | 0.4M | 245k | 2% |
+| mini6, cap 10 | 3.4M | 2.1M | 0.7% |
+| mini8, cap 6 | 12M | 3.1M | 36% |
+| mini8, cap 10 (spec) | 22 billion | — | 13% |
+
+**How the counting works:** counting 22 billion histories one by one would take days. But two states that differ only
+in their *history* (same hands, pile, turn, claim, whose move) have identical futures. So the script counts each
+distinct position's subtree once (memoisation) and multiplies up. Information sets can't be counted that way: they
+depend on history by definition. So they're counted by enumerating every history, only where that's feasible.
+
+**The options considered:**
+1. **mini6 cap 8** (chosen): solves in minutes; the clock rarely decides games; a robustness cap (10) is still
+   exact. Downside: a small game, with fewer distinct situations for research question 4.
+2. **mini8 cap 6:** the spec's deck, but 36% of random games are draws. With 3 turns each, one pickup usually means
+   you can't finish, so bluffing gets tangled up with racing the clock. No second cap is feasible (cap 7 has 79M
+   decision points).
+3. **Both exact:** strongest claim, most compute. Becomes realistic with an 80 GB GPU (mini8 cap 7–8 then fits in
+   memory as flat arrays). Deferred, not rejected.
+
+**What changes from the spec:**
+- Main CFR target and LLM benchmark are mini6 cap 8, not mini8 cap 10.
+- The robustness check is cap 10 (cap + 2), not cap + 4. Cap + 4 is 30–2,000× bigger for every config.
+- mini8 cap 10 stays as a secondary game, solved with sampled CFR (MCCFR). We report its strategy and LLM
+  comparisons, but no exact exploitability, which can't be computed at that size.
+
+**Knock-on decisions:**
+- **Phase 3 solver design:** CFR written as flat numpy arrays over a precomputed tree, not OpenSpiel's per-node
+  Python CFR. It's 10–100× faster on the laptop, and the same array code ports to a GPU via PyTorch if we later do
+  option 3. OpenSpiel's CFR and exploitability on small caps are the reference implementation it must match.
+- **D3 revised:** asking an LLM 16 times at all 245k information sets would be about 4M API calls. Instead, the best
+  response is computed *lazily*, querying the LLM only at information sets it reaches with real probability.
+  Phase 3 measures that count using the CFR strategy as a stand-in, before any money is spent.
+
+## D19 — Phase 2 review: checking information states exhaustively
+
+The reviewer agent wrote its own "oracle" for what a player knows: dealt hand, public events, their own exact
+actions, and the pile contents they picked up. It compared that with our information-state strings over *every*
+history of four small games (up to 2.75M nodes). Result: **no collisions**, meaning two different knowledge states
+never share a string; **no over-splits**, meaning one knowledge state is never split across strings; and identical
+legal actions within each string, which CFR requires. It also confirmed the memoised tree counts against brute force.
+
+**What we added in response:**
+- **The oracle is now a permanent test** (`tests/test_spiel_infosets.py`) on mini6, mini8 and two same_rank configs.
+  To prove it has teeth, I deliberately broke the information state by dropping the own-hand part. The test
+  failed immediately with three colliding strings, and the original was restored. A test is only worth something
+  if it can fail.
+- **One way to extend strings** (`infoset.extend_info`), used by the OpenSpiel wrapper, the tree counter and the
+  tests. Before this, the same logic was copied in three places, and the information-set counts behind D18 could
+  have silently drifted from what CFR uses.
+- **Tree counting moved into the package** (`bluffnash.spiel.treesize`), so tests can check it. Dead and set-aside
+  cards are dropped from the memo key: they never return to play, so more positions share a subtree.
+- **More tests:**
+  - "10" is the only two-character rank, so a test checks that hand strings and play tokens stay unambiguous with all
+    13 ranks.
+  - The Markov observation doesn't leak hidden cards.
+  - Deal ids are fixed (saved strategies refer to deals by id).
+  - mini10 deal probabilities sum to 1.
+  - OpenSpiel's own CFR+ and exploitability run on our game and improve it. This is the contract Phase 3 relies on.
+
+**Seat asymmetry (noted for Phases 3 and 6):** player 0 always moves first, so CFR's equilibrium is two different
+strategies, one per seat, and the game may favour one seat. Fair LLM-vs-CFR comparisons therefore always play each
+deal twice with seats swapped (the spec's duplicate deals). Exploitability is averaged over both seats, as OpenSpiel
+does.
