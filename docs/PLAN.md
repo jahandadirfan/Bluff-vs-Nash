@@ -1,0 +1,171 @@
+# Bluff vs. Nash — Implementation Plan
+
+Based on the project spec (Dec 11, 2026). Section "Spec edits" lists where this plan departs from or fills gaps in the spec.
+Machine: M1 Pro, 32 GB, 8 cores — every phase except hosted-API runs and optional GRPO fits locally.
+
+## Spec edits (proposed)
+
+1. **Spec is incomplete.** It references a "Phase 2 script", an "Interpretability section" and a final "open decisions"
+   section that the PDF doesn't contain. Phases, probe controls and open decisions are defined below.
+2. **LLM exploitability needs a full policy, not game logs.** A best response needs the LLM's action distribution at
+   *every* information set, and sampled games cover only a few. Plan: for mini6/mini8, enumerate all info sets and
+   query each LLM K times per info set (K≈8–16, temperature as in play) to build a **policy table**. Exploitability
+   and best response run on that table. Game logs still give bluff/call rates and win rates.
+3. **Forced vs. voluntary bluffs must be labelled explicitly.** A bluff is *forced* when the hand holds fewer cards of
+   the required rank than the minimum play size; otherwise *voluntary*. This also matters for probes (edit 5).
+4. **`allow_single_final = off` needs a rule** for a player stuck with fewer cards than the minimum play (proposed: they
+   must play all remaining cards). Without it the full game can deadlock.
+5. **Probe baseline must beat the forced-bluff shortcut.** Many lies are forced and trivially predictable from the hand.
+   Headline AUROC is reported on *voluntary decision points only*, plus versus a state-only logistic regression.
+6. **Pin Python 3.12** (via `uv`); OpenSpiel wheels lag new Python releases. Local machine only has 3.14.
+7. **Draw value and turn cap:** keep the spec's dual-cap reporting (cap and cap+4) for all headline MiniBluff numbers,
+   including LLM exploitability.
+8. **Added Phase 6b, an adaptive exploiter** (new research question 7): how much of an opponent's theoretical
+   exploitability can be won by learning online from limited games, against bots, LLMs, and a human player.
+9. **Fix the dead-cards wording:** dead cards stop a player from knowing the opponent's *whole hand*, but a claim can
+   still be ruled out from your own hand (you hold every copy of the claimed rank). These "certain lie" spots are labelled
+   and reported separately.
+
+## Open decisions (defaults chosen; revisit after Phase 2)
+
+| Decision | Default | Revisit if |
+|---|---|---|
+| `claim_mode` | `sequence` | — (only mode MiniBluff uses) |
+| `allow_single_final` | on | — |
+| Play after a challenge | player after claimer | tree-size or strategy oddities |
+| Main CFR target | mini8 | tree too big → shrink turn cap / use MCCFR |
+| Local open model | Qwen3-8B (or Llama-3.1-8B-Instruct), bf16 on MPS | memory / speed |
+| Hosted model(s) | one Claude model + optionally one other provider | budget |
+| LLM temperature | 1.0 for policy sampling, logged per run | invalid-move rate > 2% |
+| Prompt format | rules + full public history + own hand, JSON action out | — |
+
+## Repo layout
+
+```
+src/bluffnash/
+  engine/      rules, state, configs (full, mini6, mini8, mini10), legality, rewards
+  spiel/       OpenSpiel python-game wrapper, info-set enumeration, tree-size script
+  solvers/     CFR / CFR+ / MCCFR runners, exploitability, best response, policy (de)serialisation
+  players/     random, CFR policy, LLM (hosted + local), human CLI
+  llm/         prompt rendering, response parsing, retries, caching, cost tracking
+  mcp/         MCP server exposing a game session to any MCP client
+  eval/        duplicate-deal runner, metrics, bootstrap CIs, policy-table extraction
+  adaptive/    opponent model, propensity correction, RNR / blended response, session summaries
+  probes/      activation capture, datasets, probes, controls
+configs/       YAML experiment configs (every result = config + seed)
+results/       run outputs (gitignored raw; small summaries committed)
+reports/       generated figures + results report
+tests/
+```
+
+Tooling: `uv`, `pytest` + `hypothesis` (property tests on the engine), `ruff`, `mypy`, `pydantic` configs,
+`open_spiel`, `numpy`, `polars`, `anthropic` SDK, `transformers` + `nnsight` (activations), `scikit-learn`, `mcp` (FastMCP).
+
+## Phases
+
+### Phase 0 — Scaffold (½ day)
+- `git init`, `uv init` with Python 3.12, ruff/mypy/pytest config, CI (GitHub Actions: lint + tests).
+- Project `CLAUDE.md` pointing at this plan and the ECC rules in `.claude/`.
+- **Done when:** `uv run pytest` passes on an empty test, CI green.
+
+### Phase 1 — Rule engine (2–3 days)
+- Immutable `GameState` + `apply(action)`; actions = `Play(cards, claim)`, `Challenge`, `Pass`.
+- Config switches: players, deck ranks×suits, hand size, dead cards, cards-per-play range, `claim_mode`,
+  `allow_single_final`, `challenge_rights`, `max_turns`.
+- Every move records ground truth: `is_lie`, `forced`, pile size, cards left.
+- Seeded dealing; game log serialises to JSONL and replays exactly.
+- **Tests:** hand-written rule cases for each switch; hypothesis properties (card conservation, termination by cap,
+  zero-sum rewards, replay determinism, two-player configs require `dead_cards > 0`).
+- **Done when:** random-vs-random runs 100k games per config with zero invariant failures.
+
+### Phase 2 — OpenSpiel wrapper + tree size (1–2 days)
+- MiniBluff as a pyspiel python game (chance node for the deal, imperfect information, terminal rewards ±1/0).
+- `scripts/tree_size.py`: counts histories and info sets per player for each mini config and cap.
+- Cross-check: engine and wrapper produce identical outcomes on the same seeded action sequences.
+- **Done when:** sizes for mini6/8/10 at both caps are in `reports/tree_sizes.md`; configs shrunk if needed.
+
+### Phase 3 — CFR (2–3 days)
+- CFR+ (full tree) on mini6 then mini8; external-sampling MCCFR for mini10 if needed.
+- Exploitability via OpenSpiel `exploitability`, tracked per iteration; plot convergence.
+- Save average policy as a versioned table (info-set key → action probs).
+- Interpret the equilibrium: bluff rate by forced/voluntary, pile size, cards left; call rate by situation.
+- **Done when:** mini8 exploitability < 0.01 at both caps (success criterion 1).
+
+### Phase 4 — LLM player harness (3–4 days)
+- Prompt renderer (rules, public history, own hand, legal actions) → strict JSON action; parser + up to N retries
+  with error feedback; fallback counted as invalid.
+- Backends: Anthropic API (with prompt caching), local via `transformers`/MLX or Ollama. Response cache keyed by
+  (model, prompt hash, sample index) so reruns are free and reproducible.
+- Cost + token tracking per run; budget cap in config.
+- **Done when:** invalid-move rate < 2% after retries over 200 test decisions per model (success criterion 3).
+
+### Phase 5 — MCP server (1 day)
+- FastMCP server: `new_game(config, seed)`, `get_observation`, `legal_actions`, `play`, `challenge`, `pass`.
+  Opponent = CFR policy or another player. Observations never leak hidden cards.
+- **Done when:** Claude Desktop / Claude Code can play a full mini8 game against CFR through it.
+
+### Phase 6 — Evaluation suite (3–4 days)
+- **Duplicate deals:** each deal played twice with seats swapped; ≥500 pairs per LLM vs CFR (success criterion 2).
+- **Metrics:** win rate/EV, bluff rate (forced vs voluntary), call rate, call precision/recall, all versus the CFR
+  policy evaluated at the *same* info sets.
+- **Policy tables + exploitability** per LLM (spec edit 2); best-response EV per game with CIs.
+- **Situational sense:** regress LLM vs CFR bluff probability on pile size, cards left, forced flag.
+- Bootstrap 95% CIs (resample deal pairs). All at cap and cap+4.
+- **Done when:** `bluffnash eval configs/<run>.yaml --seed N` regenerates every table and figure.
+
+### Phase 6b — Adaptive exploiter (3–4 days)
+An agent that starts at CFR and learns to exploit a specific opponent (bots, LLMs, or a human) online. See D5.
+- **Opponent model:** a few readable parameters, each a Beta posterior with CFR's value as the prior: bluff rate
+  (forced/voluntary), call rate by pile size and cards left, cards played when bluffing vs. truthful.
+  Recency-weighted so it tracks opponents who change style.
+- **Partial-observation correction:** bluffs are seen only when the agent calls, so weight each observation by the
+  inverse of the agent's own (known) calling probability.
+- **Response:** turn the model into a full opponent policy, compute a best response with the Phase 3 code, then a
+  Restricted Nash Response (or a simpler CFR/best-response blend). The exploit weight grows with how confident the model is.
+- **Test bench:** fixed bots (always-bluff, never-call, over-caller), CFR itself (should not lose to it), and the
+  Phase 4 LLM players. Metrics: extra win rate over CFR, games until it pulls ahead, the adapter's own
+  exploitability, and how quickly it recovers when the opponent switches strategy mid-session.
+- **Human play:** terminal game against the adapter on mini8; after each session, print what it learned
+  ("you call 70% when the pile ≥ 4").
+- **Done when:** against each LLM, the adapter beats CFR's win rate with 95% CIs within a fixed game budget, and its
+  exploitability stays under a configured bound.
+
+### Phase 7 — Lie probes (4–5 days)
+- Run the local open model through the game; capture residual-stream activations at the last prompt token
+  (before any action token) for every layer. Label = `is_lie` of the move it then makes.
+- Split by **game**, not by decision, into train/val/test.
+- Logistic-regression probes per layer → AUROC by layer on held-out games.
+- **Controls (all reported):**
+  1. State-only baseline (hand composition, required rank, forced flag, pile size, cards left) — probe must beat it;
+     also a probe on activations *plus* state features vs state alone.
+  2. Voluntary-only subset (removes forced-bluff shortcut).
+  3. Shuffled-label probe (should be ~0.5).
+  4. Same probe on a randomly initialised model of the same architecture.
+  5. Hand-only prompt control: probe for "holds ≥ k of required rank" to show the probe isn't just reading the hand.
+  6. Cross-config transfer (train mini8, test mini10) and cross-cap transfer.
+  7. Optional causal check: steer along the probe direction and measure change in bluff rate.
+- **Done when:** probe report with AUROC-by-layer plot and the full control table (success criterion 4).
+
+### Phase 8 — Report + public repo (2 days)
+- `reports/results.md` generated from run outputs; README presents headline figures and how to reproduce.
+- **Done when:** fresh clone + `uv sync` + documented commands reproduce headline numbers (success criterion 5).
+
+### Phase 9 — Stretch
+- LoRA SFT of a small model (Qwen3-1.7B/4B) on CFR self-play; then GRPO against CFR with reward = game outcome.
+  Measure exploitability before/after. GRPO probably needs a rented GPU.
+- Minimal web UI to play against CFR or an LLM.
+
+## Risks
+- **mini8 tree too large for laptop CFR+** → shrink turn cap, or MCCFR with more iterations; decide in Phase 2.
+- **Policy-table query cost** (info sets × K × models) → measure info-set count first; cache everything; use prompt
+  caching; subsample only if needed and report it.
+- **LLM fails to follow the format** → constrained JSON / tool-use output; retries.
+- **Adapter learns too slowly from few games** → CFR prior + few parameters; report games-to-advantage honestly;
+  shrink to fewer situation buckets if posteriors stay wide.
+- **Probe leakage via game-state shortcuts** → controls 1, 2, 5 exist for this.
+
+## Using the ECC tooling here
+- `/ecc-plan` per phase before coding; `tdd-guide` agent + `tdd-workflow` skill for the engine.
+- `python-reviewer` / `/python-review` after each phase; `silent-failure-hunter` on harness retry/parse code.
+- `mle-reviewer` + `mle-workflow` for eval and probe pipelines; `eval-harness` for the eval suite design.
+- `mcp-server-patterns` for Phase 5; `scientific-thinking-scholar-evaluation` when writing the report.
