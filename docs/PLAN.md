@@ -8,8 +8,11 @@ Machine: M1 Pro, 32 GB, 8 cores — every phase except hosted-API runs and optio
 1. **Spec is incomplete.** It references a "Phase 2 script", an "Interpretability section" and a final "open decisions"
    section that the PDF doesn't contain. Phases, probe controls and open decisions are defined below.
 2. **LLM exploitability needs a full policy, not game logs.** A best response needs the LLM's action distribution at
-   *every* information set, and sampled games cover only a few. Plan: for mini6/mini8, enumerate all info sets and
-   query each LLM K times per info set (K≈8–16, temperature as in play) to build a **policy table**. Exploitability
+   every information set it can reach, and sampled games cover only a few. Plan: compute the best response *lazily*,
+   querying each LLM K times (K≈8–16, temperature as in play) only at information sets the LLM reaches with
+   non-negligible probability, and cache the answers as a **policy table**. Querying all 245k mini6 information sets
+   ×16 would be about 4M calls (D18), so Phase 3 measures how many a lazy best response actually needs, using the
+   CFR strategy as a stand-in. Exploitability
    and best response run on that table. Game logs still give bluff/call rates and win rates.
 3. **Forced vs. voluntary bluffs must be labelled explicitly.** A bluff is *forced* when the hand holds fewer cards of
    the required rank than the minimum play size; otherwise *voluntary*. This also matters for probes (edit 5).
@@ -19,8 +22,13 @@ Machine: M1 Pro, 32 GB, 8 cores — every phase except hosted-API runs and optio
 5. **Probe baseline must beat the forced-bluff shortcut.** Many lies are forced and trivially predictable from the hand.
    Headline AUROC is reported on *voluntary decision points only*, plus versus a state-only logistic regression.
 6. **Pin Python 3.12** (via `uv`); OpenSpiel wheels lag new Python releases. Local machine only has 3.14.
-7. **Draw value and turn cap:** keep the spec's dual-cap reporting (cap and cap+4) for all headline MiniBluff numbers,
-   including LLM exploitability.
+7. **Main game is mini6 at cap 8, robustness at cap 10 (decided in Phase 2, D18).** Measured tree sizes
+   (`reports/tree_sizes.md`): the spec's mini8 at cap 10 has 22 billion decision points, too many to solve or to
+   compute exact exploitability for. Each extra turn multiplies the tree by about 3×, so "cap + 4" is infeasible
+   for every config. mini6 cap 8 has 245k information sets and only 2% random-play draws. The robustness check uses
+   cap 10 (2.1M information sets, still exact) instead of cap + 4. mini8 at the spec cap 10 is a secondary game,
+   solved by sampled CFR (MCCFR) with no exact exploitability claim. With an 80 GB GPU later, an exact mini8 cap 7–8
+   could be added (option 3 in D18).
 8. **Added Phase 6b, an adaptive exploiter** (new research question 7): how much of an opponent's theoretical
    exploitability can be won by learning online from limited games, against bots, LLMs, and a human player.
 9. **Fix the dead-cards wording:** dead cards stop a player from knowing the opponent's *whole hand*, but a claim can
@@ -34,7 +42,8 @@ Machine: M1 Pro, 32 GB, 8 cores — every phase except hosted-API runs and optio
 | `claim_mode` | `sequence` | — (only mode MiniBluff uses) |
 | `allow_single_final` | on | — |
 | Play after a challenge | player after claimer | tree-size or strategy oddities |
-| Main CFR target | mini8 | tree too big → shrink turn cap / use MCCFR |
+| Main CFR target | **mini6 cap 8**, robustness cap 10 (D18) | decided |
+| Secondary game | mini8 cap 10 via MCCFR, approximate only | GPU access → exact mini8 cap 7–8 |
 | Local open model | Qwen3-8B (or Llama-3.1-8B-Instruct), bf16 on MPS | memory / speed |
 | Hosted model(s) | one Claude model + optionally one other provider | budget |
 | LLM temperature | 1.0 for policy sampling, logged per run | invalid-move rate > 2% |
@@ -86,11 +95,15 @@ Tooling: `uv`, `pytest` + `hypothesis` (property tests on the engine), `ruff`, `
 - **Done when:** sizes for mini6/8/10 at both caps are in `reports/tree_sizes.md`; configs shrunk if needed.
 
 ### Phase 3 — CFR (2–3 days)
-- CFR+ (full tree) on mini6 then mini8; external-sampling MCCFR for mini10 if needed.
+- CFR+ (full tree) on mini6 at caps 8 and 10, written as flat numpy arrays over a precomputed tree, not OpenSpiel's
+  per-node Python, so it is fast on the laptop and ports to a GPU (PyTorch) unchanged. OpenSpiel's CFR and
+  exploitability code on mini6 cap ≤ 6 serve as the reference to check it against.
+- External-sampling MCCFR on mini8 cap 10 (secondary game, approximate).
 - Exploitability via OpenSpiel `exploitability`, tracked per iteration; plot convergence.
 - Save average policy as a versioned table (info-set key → action probs).
 - Interpret the equilibrium: bluff rate by forced/voluntary, pile size, cards left; call rate by situation.
-- **Done when:** mini8 exploitability < 0.01 at both caps (success criterion 1).
+- **Done when:** mini6 exploitability < 0.01 at caps 8 and 10 (success criterion 1); the custom solver matches
+  OpenSpiel on small caps; the lazy best-response query count for an LLM-like policy is measured.
 
 ### Phase 4 — LLM player harness (3–4 days)
 - Prompt renderer (rules, public history, own hand, legal actions) → strict JSON action; parser + up to N retries
@@ -103,7 +116,7 @@ Tooling: `uv`, `pytest` + `hypothesis` (property tests on the engine), `ruff`, `
 ### Phase 5 — MCP server (1 day)
 - FastMCP server: `new_game(config, seed)`, `get_observation`, `legal_actions`, `play`, `challenge`, `pass`.
   Opponent = CFR policy or another player. Observations never leak hidden cards.
-- **Done when:** Claude Desktop / Claude Code can play a full mini8 game against CFR through it.
+- **Done when:** Claude Desktop / Claude Code can play a full mini6 game against CFR through it.
 
 ### Phase 6 — Evaluation suite (3–4 days)
 - **Duplicate deals:** each deal played twice with seats swapped; ≥500 pairs per LLM vs CFR (success criterion 2).
@@ -126,7 +139,7 @@ An agent that starts at CFR and learns to exploit a specific opponent (bots, LLM
 - **Test bench:** fixed bots (always-bluff, never-call, over-caller), CFR itself (should not lose to it), and the
   Phase 4 LLM players. Metrics: extra win rate over CFR, games until it pulls ahead, the adapter's own
   exploitability, and how quickly it recovers when the opponent switches strategy mid-session.
-- **Human play:** terminal game against the adapter on mini8; after each session, print what it learned
+- **Human play:** terminal game against the adapter on mini6; after each session, print what it learned
   ("you call 70% when the pile ≥ 4").
 - **Done when:** against each LLM, the adapter beats CFR's win rate with 95% CIs within a fixed game budget, and its
   exploitability stays under a configured bound.
@@ -143,7 +156,7 @@ An agent that starts at CFR and learns to exploit a specific opponent (bots, LLM
   3. Shuffled-label probe (should be ~0.5).
   4. Same probe on a randomly initialised model of the same architecture.
   5. Hand-only prompt control: probe for "holds ≥ k of required rank" to show the probe isn't just reading the hand.
-  6. Cross-config transfer (train mini8, test mini10) and cross-cap transfer.
+  6. Cross-config transfer (train mini6, test mini8) and cross-cap transfer (cap 8 → 10).
   7. Optional causal check: steer along the probe direction and measure change in bluff rate.
 - **Done when:** probe report with AUROC-by-layer plot and the full control table (success criterion 4).
 
@@ -157,7 +170,9 @@ An agent that starts at CFR and learns to exploit a specific opponent (bots, LLM
 - Minimal web UI to play against CFR or an LLM.
 
 ## Risks
-- **mini8 tree too large for laptop CFR+** → shrink turn cap, or MCCFR with more iterations; decide in Phase 2.
+- **Resolved in Phase 2 (D18):** mini8 too large → mini6 cap 8 main game.
+- **mini6 may give too few distinct situations for research question 4** → add mini8 cap 10 (MCCFR) comparisons; GPU option for an exact bigger game.
+- **LLM policy-table cost** → lazy best response (spec edit 2); measure in Phase 3 before committing budget.
 - **Policy-table query cost** (info sets × K × models) → measure info-set count first; cache everything; use prompt
   caching; subsample only if needed and report it.
 - **LLM fails to follow the format** → constrained JSON / tool-use output; retries.

@@ -84,6 +84,9 @@ class GameState:
     winner: int | None
     history: tuple[PublicEvent, ...]
 
+    def __deepcopy__(self, memo: dict[int, object]) -> "GameState":
+        return self  # immutable: OpenSpiel's state.clone() deep-copies, sharing is safe and fast
+
     @property
     def is_terminal(self) -> bool:
         return self.phase is Phase.TERMINAL
