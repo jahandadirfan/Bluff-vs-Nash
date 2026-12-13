@@ -14,6 +14,17 @@ PACKAGE_DIR = Path(__file__).resolve().parent
 ENGINE_SOURCES = ("engine", "spiel/minibluff.py", "solvers/tree.py")
 
 
+def house_fingerprint() -> str:
+    """Hash of the house-rules engine. Store it with anything trained or measured on house games
+    (blueprints, playtests), so a rules change can't silently reuse stale results."""
+    digest = hashlib.sha256()
+    house = PACKAGE_DIR / "engine" / "house"
+    for file in sorted(house.rglob("*.py")):
+        digest.update(file.relative_to(PACKAGE_DIR).as_posix().encode())
+        digest.update(file.read_bytes())
+    return digest.hexdigest()[:16]
+
+
 def engine_fingerprint() -> str:
     """Hash of the source that decides a game tree's contents (rules, action codec, tree builder).
     Cached trees store it, so a rules change can't silently reuse a stale tree."""
@@ -21,6 +32,8 @@ def engine_fingerprint() -> str:
     for entry in ENGINE_SOURCES:
         path = PACKAGE_DIR / entry
         for file in sorted(path.rglob("*.py")) if path.is_dir() else [path]:
+            if file.is_relative_to(PACKAGE_DIR / "engine" / "house"):
+                continue  # the house rules don't affect research game trees (D27)
             digest.update(file.relative_to(PACKAGE_DIR).as_posix().encode())
             digest.update(file.read_bytes())
     return digest.hexdigest()[:16]

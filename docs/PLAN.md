@@ -168,10 +168,63 @@ An agent that starts at CFR and learns to exploit a specific opponent (bots, LLM
 - `reports/results.md` generated from run outputs; README presents headline figures and how to reproduce.
 - **Done when:** fresh clone + `uv sync` + documented commands reproduce headline numbers (success criterion 5).
 
+## App track — play with friends (D25)
+Goal: an app where 4–6 friends play one table against a bot that starts from a strong blueprint strategy and adapts
+heavily to each friend. It runs alongside the research phases and reuses the engine, the observation and leak tests,
+and the Phase 6b adapter. Order: the 2-player adapter is proven first (Phase 6b), because only there can its gains and
+risk be measured exactly.
+
+### A1 — Table rules (2–3 days) ✅ house-rules engine, tests and playtest done (D26–D27)
+- The house rules are settled (D26). Implement them as a new rule mode in `bluffnash.engine`, with property tests:
+  - an uneven 52-card deal and up to 7 players;
+  - leads of 2–4 cards and adds of 1–4;
+  - calling as a turn action on the latest play only;
+  - an all-pass round that gives the last player one more chance;
+  - play for places, with scores evenly spaced by place.
+- Keep the mini6 research rules unchanged.
+- Bot-vs-bot playtests for game length, draw rate and pile dynamics.
+- **Done when:** the rules are fixed in a config, and simulated games end within the target length.
+
+### A2 — Blueprint strategy (~1 week + training time)
+- External-sampling MCCFR self-play for the n-player table, as in Pluribus.
+- **Abstraction** that buckets situations: own hand by how many of the required rank, pile size, cards left per
+  player, recent claims and calls.
+- Checkpoints and resumable training. Trains on the M1 Pro; a rented GPU only if Deep CFR is needed.
+- Evaluation: there is no exact exploitability with 3+ players, so we use head-to-head against earlier checkpoints
+  and fixed bots (always-call, never-bluff, random), plus local best-response probes in small subgames.
+- **Done when:** the latest blueprint beats every earlier checkpoint and every fixed bot at the full table, with
+  95% CIs.
+
+### A3 — Real-time search (optional, ~1 week)
+- Search the current situation more finely than the blueprint, with depth-limited search from the blueprint's values.
+  Only if A2's evaluation shows the blueprint is weak in specific late-game spots.
+
+### A4 — Friend profiles and safe exploitation (~1 week)
+- **Profile per friend:** bluff rate, call rate and so on per situation bucket, with Bayesian counts and the
+  blueprint's behaviour as the prior. Saved between sessions.
+- **Exploitation:** best response to the profiled tendencies, mixed with the blueprint according to the posterior's
+  confidence. Thin data stays near the blueprint; strong evidence exploits hard. Re-checked every game, so a friend
+  who changes style is noticed.
+- **Done when:**
+  - in simulation, against bots with known leaks, the adaptive bot beats the plain blueprint within N games;
+  - against a bot that switches style mid-session, it loses no more than a set margin before recovering.
+
+### A5 — The app (4–5 days)
+- **Server:** FastAPI game server with rooms and join codes, and WebSockets for live updates. The engine runs on the
+  server, and each player receives only `observe()` for their seat, so hidden cards cannot leak to the browser.
+- **Page:** a phone-friendly web page with your hand, the pile, the move buttons and the challenges.
+- **Seats:** a friend, the bot, or a fixed bot.
+- **After a session:** "what the bot learned about you".
+- Friends are told that the bot learns from their play; profiles can be deleted.
+- **Done when:** 4–6 people on phones play full games against the bot without errors or leaks.
+
+### A6 — Hosting (1 day)
+- Home Wi-Fi first (free), then a small cloud host (Fly.io or Render) for remote play.
+
 ### Phase 9 — Stretch
 - LoRA SFT of a small model (Qwen3-1.7B/4B) on CFR self-play; then GRPO against CFR with reward = game outcome.
   Measure exploitability before/after. GRPO probably needs a rented GPU.
-- Minimal web UI to play against CFR or an LLM.
+- ~~Minimal web UI to play against CFR or an LLM~~: superseded by the app track (A5).
 
 ## Risks
 - **Resolved in Phase 2 (D18):** mini8 too large → mini6 cap 8 main game.
@@ -183,6 +236,10 @@ An agent that starts at CFR and learns to exploit a specific opponent (bots, LLM
 - **Adapter learns too slowly from few games** → CFR prior + few parameters; report games-to-advantage honestly;
   shrink to fewer situation buckets if posteriors stay wide.
 - **Probe leakage via game-state shortcuts** → controls 1, 2, 5 exist for this.
+- **The n-player blueprint has no optimality guarantee** → evaluate against checkpoints and fixed bots and say so
+  plainly; never report it as "optimal" (D25).
+- **A friend fakes a style and then switches** → exploitation is weighted by confidence, profiles are re-checked
+  every game, and the switching-opponent test is part of A4's done-check.
 
 ## Using the ECC tooling here
 - `/ecc-plan` per phase before coding; `tdd-guide` agent + `tdd-workflow` skill for the engine.

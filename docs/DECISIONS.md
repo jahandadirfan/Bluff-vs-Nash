@@ -600,3 +600,168 @@ whole pipeline: 204 decisions, 0 invalid, and a rerun served entirely from cache
 
 The local open-model backend (transformers or MLX) also needs a multi-GB model download. It moves to Phase 7, which
 is the first phase that needs open-model activations. It will implement the same `Backend` interface.
+
+## D25 — A friends app: blueprint strategy plus per-friend exploitation
+
+**Goal (user):** an app where 4–6 friends play one table against a bot that first learns a strong general strategy,
+then adapts heavily to how each friend plays.
+
+**Why a blueprint, not "the optimal strategy":** with 2 players, CFR converges to a Nash equilibrium. No strategy beats
+it on average, and we can measure how close we are exactly (D20). With 3 or more players those guarantees go away:
+- there can be many equilibria;
+- playing one does not protect you, because the other players' choices together can still cost you;
+- the full table game is far too large to solve exactly.
+
+The proven practical answer is Pluribus (Brown & Sandholm, 2019), which beat professionals at 6-player no-limit
+hold'em. It trains a **blueprint** by MCCFR self-play on an abstracted game, then optionally refines it by real-time
+search. We follow that plan:
+- **Strength is measured empirically:** head-to-head against earlier checkpoints and fixed bots.
+- **We never call it optimal.**
+
+**Why MCCFR with abstraction first, not Deep CFR or reinforcement learning:**
+- It reuses our CFR code and our checks (D20).
+- It is interpretable: the strategy is a table of buckets we can read.
+- It trains on a laptop.
+
+Deep CFR, which uses a neural network instead of buckets, is the fallback if the abstraction loses too much. Pure
+reinforcement-learning self-play (PPO and the like) has weaker convergence behaviour in imperfect-information games.
+
+**Why adapt by "profile + confidence-weighted best response":**
+- **Prior:** each friend starts as "plays like the blueprint" and moves away only as their own decisions accumulate.
+  This means few games are needed, and one odd hand does not swing the bot.
+- **Hedge:** exploitation is mixed with the blueprint according to the posterior's confidence. This is a practical
+  form of safe exploitation (compare restricted Nash responses, Johanson et al., 2007), limiting what a friend who
+  bluffs about their own style can gain.
+- **Testing:** this is the Phase 6b adapter generalised to n players. It is built and measured first in the 2-player
+  game, where exact exploitability shows what the adaptation gains and risks.
+
+**Fairness:** the bot sits at the table as its own seat and sees only its own `observe()`. The server sends each
+player only their own observation, so the bot wins only by reading habits, never hidden cards. It is not a coach for
+one human against the others.
+
+**Open (decided in A1):** the exact rules the group plays, and the player count (the engine caps at 6 today; 6 friends
+plus the bot needs 7).
+
+## D26 — House rules for the friends table
+
+These are the rules as the user's group plays, settled by Q&A. The bot is trained on exactly these.
+
+**Setup and turn order**
+1. **Deal:** all 52 cards, dealt one at a time from the starter's left, so with 5–7 players some get one card more.
+   No dead cards.
+2. **Players:** 5–7 (4–6 friends plus the bot). A random player starts, and play goes anticlockwise.
+
+**Rounds and plays**
+
+3. **Leading.** The leader names any rank and plays **2–4** cards face down, claiming they are all that rank. A
+   player with only 1 card cannot lead: they pass, and the lead moves on.
+4. **On your turn,** when there is a stack, you do one of three things:
+   - **Call bluff** on the most recent play (only that one).
+   - **Add** 1–4 cards claiming the same rank ("one more", "two more" …).
+   - **Pass.** The right to call moves with the turn. If the next player passes, the one after may still call the
+     same play.
+5. **A call.** The most recent play is turned over:
+   - If any card is not the claimed rank, it was a bluff. The player who made it takes the whole stack.
+   - If all the cards are true, the caller takes the whole stack.
+   - Either way, the **winner of the call** leads a new round with any rank.
+6. **Everyone passes.** If all other players pass back to the last player who played, that player may add more or
+   pass. If they pass too, the stack is set aside out of the game, and the **next player in order** leads.
+
+**Finishing**
+
+7. **Going out.** A play that empties your hand can still be called:
+   - If it is caught, you take the stack and keep playing.
+   - If it survives, you finish. The play survives once it can no longer be called: either someone adds to the
+     stack, or the round ends by passes.
+   - A finished player leaves the turn order.
+8. **Places.** Play continues for places until one player is left holding cards. Scores are evenly spaced by place,
+   centred so the table sums to zero, and the bot maximises its expected score. So 2nd still beats 3rd. With
+   n players, place k scores (n + 1 − 2k) / (n − 1): 1st gets +1, last gets −1.
+
+**How this differs from the engine today** (A1 work; every change stays inside `bluffnash.engine`):
+- **Uneven deal with no dead cards.** Today one `hand_size` is used and the rest are dead cards.
+- **`num_players` up to 7.** Today the cap is 6.
+- **Lead size and follow size are separate:** 2–4 to lead, 1–4 to add. Today one `min_play`/`max_play` pair is
+  used.
+- **Calling becomes a turn action.** It belongs to whoever's turn it is, and it targets only the latest play. Today
+  there is a separate challenge phase after each play (`any` or `next_only`).
+- **All-pass:** the last player gets one more chance to add, then the next player leads. Today the last player leads.
+- **Play for places, with place-based scores.** Today the first player out wins, and the others share −1.
+- **A finish is confirmed only when the last play can no longer be called.**
+
+The research game (mini6, D18) keeps its rules unchanged. The house rules become a new rule mode, with property tests
+for card conservation, leaks and finishing, so both games share one engine.
+
+**What this means for the bot:**
+- **Size.** With 52 cards and up to 7 players, the game is far beyond exact solving, so the blueprint must group
+  similar situations (D25).
+- **Calling right after passes.** Passes keep the latest play callable, so whether the next players called or passed
+  is itself information. This is a key feature for friend profiles: how far round the table a bluff tends to get
+  before someone calls.
+
+## D27 — How the house rules are built (A1)
+
+**Where:** `bluffnash.engine.house`, a sub-package of the engine.
+- **Shared** with the research rules: cards, actions (`Play`, `Challenge`, `Pass`) and public events.
+- **Its own:** config (`HouseRules`), state machine, observation, labels, invariants, game loop, logs and simple
+  bots.
+
+**Why not one state machine with a switch?** The house rules change the turn structure itself:
+- calling is a turn action, not a separate challenge phase;
+- the calling right moves along with passes;
+- the last player gets an extra chance;
+- play continues for places.
+
+Folding that into `engine/state.py` would put `if house:` branches through every transition. That makes both rule
+sets harder to read and test, and risks the research game, whose solved trees and results depend on it. Each rule set
+is still implemented in exactly one place, which is what the "one rule engine" invariant protects.
+
+**Research results stay valid.** `provenance.engine_fingerprint()` now skips `engine/house/`. Building the house rules
+therefore does not invalidate cached mini6 game trees, while any change to the research rules still does.
+
+**Choices the Q&A did not settle** (defaults; easy to change in `HouseRules` or `state.py`):
+- **A leader with 2 or more cards must lead;** they can't pass.
+- **Nobody able to lead.** If every remaining player holds fewer than 2 cards, a 1-card lead is allowed. Without this,
+  two players each holding one card would pass forever.
+- **Extra cards.** Dealing starts with the seat after the starter, so those seats get the extra cards (52 = 7×7 + 3).
+- **Calling your own play.** The last player cannot call their own play during their extra chance.
+- **Safety cap for bots:** 3,000 decisions, after which the players still in are placed by cards left, ties sharing.
+  No playtest game reached it.
+
+- **The lead after a true call on someone's last cards.** The caller takes the stack and the finisher is out, so the
+  next player after the finisher leads.
+
+**The rules have no guaranteed end.** Cards leave play only when a stack is set aside, so a game can cycle. Hypothesis
+found one: 2 players, a 2-suit deck, each holding one A and one 2. Every lead is a forced bluff that the other
+player's own card proves false, so it is always caught and nothing changes. With the full deck this never happened in
+playtests: every game with 2–7 players played out to the last player. People break cycles naturally. For bots, the
+safety cap ends such games, and MCCFR needs a finite game anyway.
+
+**Tests:**
+- **28 scenario tests,** at least one per rule in D26, plus labels, the extra chance and finishes that end the game.
+- **Hypothesis property tests** over random rule sets from 2 to 7 players and decks from tiny to full, with random and
+  rule-of-thumb bots. They check:
+  - card conservation;
+  - finished players hold nothing;
+  - only the player of the callable play may be out of cards;
+  - zero-sum returns;
+  - `is_legal` agrees with `legal_actions`;
+  - exact replay from JSON logs;
+  - **no leaks.** Every card the viewer can't see (other hands, stack, set-aside) is re-dealt at random, and their
+    observation must not change.
+
+**Playtest** (`scripts/playtest_house.py`, `reports/house_playtest.md`). 300 games per table size, with rule-of-thumb
+bots of mixed styles:
+
+| Players | Median decisions | 90th percentile |
+|---|---|---|
+| 5 | 237 | 325 |
+| 6 | 286 | 387 |
+| 7 | 326 | 445 |
+
+A decision is a play, call or pass. At a few seconds each, that is roughly 15–25 minutes a game, and no game hit the
+cap. About 40% of calls caught a bluff, and a round ends by everyone passing about 8–9 times a game.
+
+**For A2 (blueprint):** a full 7-player game takes about 0.2 s in this pure-Python engine. That is fine for the app,
+but MCCFR needs millions of game traversals. A2 will need a faster path, either a vectorised or compiled state, or a
+smaller training abstraction. The rules themselves stay defined here and are checked against it.
