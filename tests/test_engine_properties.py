@@ -102,7 +102,11 @@ def test_observation_ignores_hidden_cards(cfg: RulesConfig, seed: int, data: st.
     one_b = tuple(1 if r == b else 0 for r in range(cfg.num_ranks))
     hands = list(s.hands)
     hands[opponent] = C.add(C.sub(hands[opponent], one_a), one_b)
-    alt = replace(s, hands=tuple(hands), dead=C.add(C.sub(s.dead, one_b), one_a))
+    logs = list(s.hand_log)  # the opponent's private log follows their (edited) hand
+    logs[opponent] = (*logs[opponent][:-1], (logs[opponent][-1][0], hands[opponent]))
+    alt = replace(
+        s, hands=tuple(hands), dead=C.add(C.sub(s.dead, one_b), one_a), hand_log=tuple(logs)
+    )
     check_invariants(alt)
     assert observe(s, viewer) == observe(alt, viewer)
 
