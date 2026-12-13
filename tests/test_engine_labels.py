@@ -2,6 +2,8 @@
 
 from dataclasses import replace
 
+import numpy as np
+
 from bluffnash.engine.actions import CHALLENGE, DECLINE, PASS, Play
 from bluffnash.engine.config import MINI8, RulesConfig
 from bluffnash.engine.labels import label_decision
@@ -85,3 +87,21 @@ def test_observation_identical_when_only_hidden_cards_differ() -> None:
     alt = replace(s, hands=(s.hands[0], (0, 1, 0, 2)), dead=(0, 0, 2, 0))
     assert observe(s, 0) == observe(alt, 0)
     assert observe(s, 1) != observe(alt, 1)
+
+
+def test_situation_labels_agree_with_label_decision() -> None:
+    from bluffnash.engine.labels import situation_labels
+    from bluffnash.engine.state import legal_actions, new_random_game
+
+    rng = np.random.default_rng(11)
+    for _ in range(50):
+        s = new_random_game(MINI8, rng)
+        while not s.is_terminal:
+            legal = legal_actions(s)
+            action = legal[int(rng.integers(len(legal)))]
+            rec, sit = label_decision(s, action, legal), situation_labels(s, legal)
+            assert rec.claim_was_lie == sit.claim_was_lie
+            assert rec.certain_lie == sit.certain_lie
+            if rec.is_lie is not None:
+                assert rec.forced == sit.forced
+            s = apply(s, action)

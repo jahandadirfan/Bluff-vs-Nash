@@ -177,3 +177,11 @@ def test_information_state_includes_cards_picked_up() -> None:
     s.apply_action(game.codec.encode(Play((1, 0, 0, 0), A)))
     s.apply_action(game.codec.encode(CHALLENGE))
     assert "[A234]" in s.information_state_string(1)  # p1 saw the Ace they picked up
+
+
+def test_rules_parameter_loads_any_valid_config() -> None:
+    cfg = get_config("mini6", claim_mode="same_rank", max_turns=5)
+    game = pyspiel.load_game("python_minibluff", {"rules": cfg.model_dump_json()})
+    assert game.rules == cfg
+    with pytest.raises(ValueError, match="validation error"):
+        pyspiel.load_game("python_minibluff", {"rules": '{"num_players": 1}'})
