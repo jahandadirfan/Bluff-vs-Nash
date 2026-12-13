@@ -11,9 +11,10 @@ Machine: M1 Pro, 32 GB, 8 cores — every phase except hosted-API runs and optio
    every information set it can reach, and sampled games cover only a few. Plan: compute the best response *lazily*,
    querying each LLM K times (K≈8–16, temperature as in play) only at information sets the LLM reaches with
    non-negligible probability, and cache the answers as a **policy table**. Querying all 245k mini6 information sets
-   ×16 would be about 4M calls (D18), so Phase 3 measures how many a lazy best response actually needs, using the
-   CFR strategy as a stand-in. Exploitability
-   and best response run on that table. Game logs still give bluff/call rates and win rates.
+   ×16 would be about 4M calls (D18). **Measured in Phase 3 (D21):** a near-deterministic player needs only about
+   260 (seat 0) and 1,900 (seat 1) of them; a player as mixed as CFR needs about 700–10k at a 1% reach threshold.
+   So roughly 2k–10k information sets × K, i.e. 30k–160k calls per model. Exploitability and best response run
+   on that table. Game logs still give bluff/call rates and win rates.
 3. **Forced vs. voluntary bluffs must be labelled explicitly.** A bluff is *forced* when the hand holds fewer cards of
    the required rank than the minimum play size; otherwise *voluntary*. This also matters for probes (edit 5).
 4. **`allow_single_final` defined precisely** (decided in Phase 1, D13). On: a hand smaller than `min_play` may
@@ -94,12 +95,13 @@ Tooling: `uv`, `pytest` + `hypothesis` (property tests on the engine), `ruff`, `
 - Cross-check: engine and wrapper produce identical outcomes on the same seeded action sequences.
 - **Done when:** sizes for mini6/8/10 at both caps are in `reports/tree_sizes.md`; configs shrunk if needed.
 
-### Phase 3 — CFR (2–3 days)
+### Phase 3 — CFR (2–3 days) ✅ mini6 done (D20–D21); MCCFR on mini8 deferred to Phase 3b
 - CFR+ (full tree) on mini6 at caps 8 and 10, written as flat numpy arrays over a precomputed tree, not OpenSpiel's
   per-node Python, so it is fast on the laptop and ports to a GPU (PyTorch) unchanged. OpenSpiel's CFR and
   exploitability code on mini6 cap ≤ 6 serve as the reference to check it against.
 - External-sampling MCCFR on mini8 cap 10 (secondary game, approximate).
-- Exploitability via OpenSpiel `exploitability`, tracked per iteration; plot convergence.
+- Exploitability computed by our own array best response, checked against OpenSpiel's `exploitability` to 1e-10
+  on small games (OpenSpiel's Python version is too slow at 245k infosets); tracked per iteration.
 - Save average policy as a versioned table (info-set key → action probs).
 - Interpret the equilibrium: bluff rate by forced/voluntary, pile size, cards left; call rate by situation.
 - **Done when:** mini6 exploitability < 0.01 at caps 8 and 10 (success criterion 1); the custom solver matches
