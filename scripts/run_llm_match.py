@@ -2,7 +2,8 @@
 
     # free dry run (a scripted "model" picking deterministic pseudo-random moves):
     uv run python scripts/run_llm_match.py --backend scripted --min-decisions 200
-    # a real model (needs ANTHROPIC_API_KEY or `ant auth login`; spends money up to --budget):
+    # a real model (needs ANTHROPIC_API_KEY in the shell or in .env, or `ant auth login`;
+    # spends money up to --budget):
     uv run python scripts/run_llm_match.py --backend anthropic --model claude-haiku-5-5 \\
         --min-decisions 200 --budget 2
 
@@ -25,6 +26,7 @@ from bluffnash.engine.config import get_config
 from bluffnash.eval.llm_match import MatchGame, duplicate_deals, play_match, summarize
 from bluffnash.llm.backend import AnthropicBackend, Backend, Message, ScriptedBackend
 from bluffnash.llm.client import BudgetExceededError, LLMClient, ResponseCache
+from bluffnash.llm.env import load_env_file
 from bluffnash.llm.prompt import PROMPT_VERSION
 from bluffnash.players.llm_player import LLMPlayer
 from bluffnash.players.policy_player import PolicyPlayer
@@ -64,6 +66,7 @@ def main() -> None:
     ap.add_argument("--out", type=Path, default=Path("results/llm"))
     ap.add_argument("--overwrite", action="store_true", help="replace an existing run directory")
     args = ap.parse_args()
+    load_env_file()  # ANTHROPIC_API_KEY may live in the gitignored .env
     if args.min_decisions < 1 or args.max_retries < 0 or args.budget < 0:
         ap.error("--min-decisions >= 1, --max-retries >= 0 and --budget >= 0 are required")
 
