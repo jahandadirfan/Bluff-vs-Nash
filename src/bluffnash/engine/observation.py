@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from bluffnash.engine.cards import Counts, total
 from bluffnash.engine.config import RulesConfig
 from bluffnash.engine.events import PublicEvent
-from bluffnash.engine.state import GameState, Phase
+from bluffnash.engine.state import GameState, HandChange, Phase
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +37,8 @@ class Observation:
     """same_rank mode only; None when the leader is choosing."""
     pending: PublicClaim | None
     history: tuple[PublicEvent, ...]
+    hand_log: tuple[HandChange, ...]
+    """This player's own hand after each change, keyed by public events so far (perfect recall)."""
 
 
 def observe(state: GameState, player: int) -> Observation:
@@ -59,4 +61,5 @@ def observe(state: GameState, player: int) -> Observation:
         if pending is None
         else PublicClaim(pending.claimer, pending.play.size, pending.play.claim),
         history=state.history,
+        hand_log=state.hand_log[player],
     )

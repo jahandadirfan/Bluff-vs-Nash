@@ -32,5 +32,7 @@ def check_invariants(state: GameState) -> None:
     empty_hand = any(C.total(h) == 0 for h in state.hands)
     if empty_hand and not state.is_terminal and state.phase is not Phase.CHALLENGE:
         raise InvariantError("a player with no cards outside a challenge window")
+    if any(log[-1][1] != hand for log, hand in zip(state.hand_log, state.hands, strict=True)):
+        raise InvariantError("hand log out of step with the hands")
     if cfg.claim_mode == "sequence" and state.round_rank is not None:
         raise InvariantError("round_rank used in sequence mode")

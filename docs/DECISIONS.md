@@ -503,3 +503,100 @@ exact and the thresholded numbers side by side.
 
 **Not done in Phase 3:** MCCFR on mini8 at cap 10 (the approximate secondary game). It moves to its own step,
 Phase 3b, since nothing before Phase 6 depends on it.
+
+## D22 — Observations carry the player's own hand history (perfect recall in the engine)
+
+**Problem:** D17 says an LLM must be told its own past face-down plays, or it plays a different game from CFR. But the
+engine state recorded no such thing: the pile is just counts, so neither an observation nor a prompt could say "you
+played A, A claiming two 2s".
+
+**Fix:** `GameState.hand_log` keeps, per player, their hand after every change, together with how many public events
+had happened. `observe()` exposes only the viewer's own log. One function (`apply`) maintains it, by comparing hands
+before and after each step, so no rule branch had to change.
+
+**Why a hand log rather than an action log?** Hand differences give both things a player remembers: what they put
+down, and what they picked up. That is exactly how the CFR information state encodes private knowledge (D17), so
+`infoset.information_state_from_observation` rebuilds CFR's key from an observation alone. Property tests check that
+it equals the key from the full game at every step of random games, under four rule sets. This is what lets an LLM,
+a human or the MCP server look up CFR's strategy.
+
+**Leak safety:** the no-leak property tests still pass, and now include the log. The tree counter resets logs in its
+memo key, since the past does not affect the future, and the tree sizes are unchanged.
+
+## D23 — The LLM harness: prompts, answers, retries, caching and budget
+
+**Prompt** (`llm/prompt.py`). Two parts:
+- **The rules**, generated from the `RulesConfig`. They are byte-identical for every decision, so they can be
+  cached and every model gets the same text.
+- **The decision.** Your hand and the hand sizes, a turn-by-turn history in plain English, and a numbered list of
+  legal moves. The history includes "you actually played A, A: a lie" for your own plays, and your hand after each
+  pickup.
+
+`PROMPT_VERSION` is part of every run record. Card names use plain text ("2 x A"), not symbols. Bluffs are not labelled
+in the options: the model sees its cards and the claim, which is enough, and a "(bluff)" tag might nudge it.
+
+**Answer format:** `{"choice": N}` from the numbered list.
+- **Why numbered options rather than free text** ("play the 3 as an ace")? Free-text parsing would measure parsing
+  skill rather than play, and legal moves in mini6 are short lists (2–5).
+- **Claude** uses structured output with a fixed schema, which guarantees valid JSON. A fixed schema, rather than an
+  enum of legal numbers, keeps requests identical apart from the prompt text. The range is still checked by our
+  parser.
+- **The parser** (`llm/parse.py`) is lenient about wrapping (code fences, a sentence before the JSON, a bare number)
+  but strict about meaning: exactly one number, in range, ASCII digits only. Its error message states the fix and is
+  shown to the model on a retry.
+
+**Retries and fallbacks** (`players/llm_player.py`). Each attempt is classified:
+- **`parse`:** an unreadable reply. It is retried with the parser's message, up to `max_retries`, which defaults
+  to 2.
+- **`refusal`, `truncated` (hit `max_tokens`) and `stopped` (any other stop reason):** not retried. They would only
+  repeat, and folding them into formatting errors would hide them.
+
+If no attempt succeeds, a seeded random legal move keeps the game going and the decision is recorded as invalid. The
+invalid rate is the spec's criterion 3. Behaviour statistics (bluff and call rates) leave fallback moves out, because a
+random move says nothing about the model.
+
+**One door to the model** (`llm/client.py`):
+- **Cache.** An SQLite cache keyed by the backend settings (model, effort, max_tokens, schema), the full prompts
+  including any retry turns, and a sample index. Reruns are free and identical.
+- **Sample index.** A repeated identical situation (common: mini6 has only 21 deals) gets the next index. Each
+  encounter is therefore a fresh draw from the model, not a replay of its first answer. Without this, the first dry
+  run answered 206 decisions with 94 calls, silently making the model deterministic.
+- **Budget.** A hard budget in dollars is checked before each new call; cached calls are free. A run can end at most
+  one call over the cap.
+- **Prices.** Per-model prices are kept in code and recorded in each run.
+
+**No refusal fallback model.** The Claude API can re-run a refused request on another model. We deliberately don't
+use that: a move made by a different model would be attributed to the one under test. Refusals are counted instead.
+
+**Matches** (`eval/llm_match.py`, `scripts/run_llm_match.py`):
+- The LLM plays CFR on duplicate deals, each played from both seats. Return metrics use only complete pairs, since
+  seat 0 is worth +1/3.
+- Each game gets its own random stream, from (seed, deal, seat), so one game's fallbacks can't change another game's
+  CFR moves.
+- Every LLM decision is one JSON row with:
+  - the engine's labels (lie, forced, claim truth, certain lie);
+  - the outcome (retries, failure kind, the model that actually answered, tokens);
+  - CFR's full action distribution for the same observation. Phase 6 analyses from these rows.
+- API errors and budget stops end the run cleanly, with a summary. Existing runs are never overwritten without
+  `--overwrite`.
+
+**Review** (silent-failure-hunter agent): no information leaks and no misaligned rows. It found these, all fixed and
+tested:
+- refusals and truncations treated as formatting errors;
+- an empty reply producing an empty assistant turn, which the API rejects;
+- fallback moves counted as model behaviour;
+- unpaired deals biasing returns;
+- an uncaught API error losing the summary;
+- runs overwritten silently;
+- Unicode digits crashing the parser;
+- one random stream shared across games;
+- the output schema missing from the cache key.
+
+## D24 — What Phase 4 could not measure yet
+
+The done-check (invalid-move rate under 2% over 200 decisions per model) needs real model calls. No API credential
+exists on this machine, and spending money is the user's call. A free dry run with a scripted model exercises the
+whole pipeline: 204 decisions, 0 invalid, and a rerun served entirely from cache.
+
+The local open-model backend (transformers or MLX) also needs a multi-GB model download. It moves to Phase 7, which
+is the first phase that needs open-model activations. It will implement the same `Backend` interface.

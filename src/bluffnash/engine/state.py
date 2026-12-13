@@ -59,6 +59,10 @@ class PendingClaim:
     play: Play
 
 
+HandChange = tuple[int, C.Counts]
+"""(number of public events when the change happened, hand after it)."""
+
+
 @dataclass(frozen=True, slots=True)
 class GameState:
     config: RulesConfig
@@ -83,6 +87,9 @@ class GameState:
     pending: PendingClaim | None
     winner: int | None
     history: tuple[PublicEvent, ...]
+    hand_log: tuple[tuple[HandChange, ...], ...]
+    """Per player, private: (public events so far, new hand) each time their hand changed, starting
+    with the dealt hand at 0. What the player remembers about their own cards (perfect recall)."""
 
     def __deepcopy__(self, memo: dict[int, object]) -> "GameState":
         return self  # immutable: OpenSpiel's state.clone() deep-copies, sharing is safe and fast
@@ -152,6 +159,7 @@ def new_game(
         pending=None,
         winner=None,
         history=(),
+        hand_log=tuple(((0, hand),) for hand in hands),
     )
 
 
@@ -230,11 +238,25 @@ def apply(state: GameState, action: Action) -> GameState:
     if not is_legal(state, action):
         raise IllegalActionError(f"{action} is not legal in phase {state.phase.value}")
     if state.phase is Phase.PLAY:
-        return _apply_play(state, action) if isinstance(action, Play) else _apply_pass(state)
-    if isinstance(action, Challenge):
-        return _resolve_challenge(state)
-    assert isinstance(action, Decline)
-    return _apply_decline(state)
+        new = _apply_play(state, action) if isinstance(action, Play) else _apply_pass(state)
+    elif isinstance(action, Challenge):
+        new = _resolve_challenge(state)
+    else:
+        assert isinstance(action, Decline)
+        new = _apply_decline(state)
+    return _log_hand_changes(state, new)
+
+
+def _log_hand_changes(before: GameState, after: GameState) -> GameState:
+    """Append to each player's private hand log if their hand changed in this step."""
+    if after.hands == before.hands:
+        return after
+    seen = len(after.history)
+    log = tuple(
+        entries if new == old else (*entries, (seen, new))
+        for entries, old, new in zip(after.hand_log, before.hands, after.hands, strict=True)
+    )
+    return replace(after, hand_log=log)
 
 
 def _next(state: GameState, player: int) -> int:
