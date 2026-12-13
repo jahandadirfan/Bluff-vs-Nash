@@ -107,13 +107,15 @@ Tooling: `uv`, `pytest` + `hypothesis` (property tests on the engine), `ruff`, `
 - **Done when:** mini6 exploitability < 0.01 at caps 8 and 10 (success criterion 1); the custom solver matches
   OpenSpiel on small caps; the lazy best-response query count for an LLM-like policy is measured.
 
-### Phase 4 — LLM player harness (3–4 days)
+### Phase 4 — LLM player harness (3–4 days) — harness built (D22–D24); model measurements pending credentials
 - Prompt renderer (rules, public history, own hand, legal actions) → strict JSON action; parser + up to N retries
   with error feedback; fallback counted as invalid.
 - Backends: Anthropic API (with prompt caching), local via `transformers`/MLX or Ollama. Response cache keyed by
   (model, prompt hash, sample index) so reruns are free and reproducible.
 - Cost + token tracking per run; budget cap in config.
 - **Done when:** invalid-move rate < 2% after retries over 200 test decisions per model (success criterion 3).
+- Built: `llm/` (prompt, parse, backend, client), `players/` (LLM and CFR players), `eval/llm_match.py`,
+  `scripts/run_llm_match.py`. Local open-model backend moves to Phase 7, where the model is first needed (D24).
 
 ### Phase 5 — MCP server (1 day)
 - FastMCP server: `new_game(config, seed)`, `get_observation`, `legal_actions`, `play`, `challenge`, `pass`.

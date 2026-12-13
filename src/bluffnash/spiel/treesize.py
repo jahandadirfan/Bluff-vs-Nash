@@ -17,10 +17,12 @@ from bluffnash.spiel.minibluff import enumerate_deals
 
 
 def markov_key(state: GameState) -> GameState:
-    """What determines the future of the game: the state without its history. Dead and set-aside
+    """What determines the future of the game: the state without its history (public and private
+    hand logs). Dead and set-aside
     cards never come back into play, so they are blanked too (more subtrees are shared)."""
     blank = C.zeros(state.config.num_ranks)
-    return replace(state, history=(), dead=blank, discard=blank)
+    fresh_log = tuple(((0, hand),) for hand in state.hands)  # the past only, reset to now
+    return replace(state, history=(), hand_log=fresh_log, dead=blank, discard=blank)
 
 
 def count_histories(config: RulesConfig) -> tuple[tuple[int, ...], int]:

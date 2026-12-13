@@ -34,6 +34,7 @@ from bluffnash.engine.events import (
     RevealEvent,
     SetAsideEvent,
 )
+from bluffnash.engine.observation import Observation
 from bluffnash.engine.state import GameState
 
 
@@ -73,6 +74,19 @@ def extend_info(info: str, before: GameState, after: GameState, player: int) -> 
     """``player``'s information state after one more step. The single way strings are extended."""
     tokens = step_tokens(before, after, player)
     return f"{info} {tokens}" if tokens else info
+
+
+def information_state_from_observation(obs: Observation) -> str:
+    """The same string as ``information_state``, rebuilt from one observation: public events
+    interleaved with the player's own hand after each change. Lets a player that only sees
+    observations (an LLM, a human, the MCP server) look up CFR's strategy."""
+    changes = dict(obs.hand_log[1:])
+    tokens = [f"p{obs.player}:{compact(obs.hand_log[0][1])}"]
+    for seen, event in enumerate(obs.history, start=1):
+        tokens.append(event_token(event))
+        if seen in changes:
+            tokens.append(f"[{compact(changes[seen])}]")
+    return " ".join(tokens)
 
 
 def information_state(states: Sequence[GameState], player: int) -> str:
