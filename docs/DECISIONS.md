@@ -397,3 +397,109 @@ legal actions within each string, which CFR requires. It also confirmed the memo
 strategies, one per seat, and the game may favour one seat. Fair LLM-vs-CFR comparisons therefore always play each
 deal twice with seats swapped (the spec's duplicate deals). Exploitability is averaged over both seats, as OpenSpiel
 does.
+
+## D20 — Our own array CFR+ instead of OpenSpiel's solver
+
+**What it does:** `solvers/tree.py` lists every history of the game once (801k nodes for mini6 cap 8) as numpy arrays
+sorted by depth: each node's parent, the (information set, action) "pair" that led to it, who moves, the payoff at
+the end. Each information set's actions get consecutive pair indices, so a strategy is one flat array of
+probabilities. With that layout:
+- **reach probabilities** go top-down one depth level at a time (`child = parent × σ(pair)`);
+- **expected values** go bottom-up (`parent += σ(pair) × child`, summed with `np.bincount`);
+- a **best response** goes bottom-up too, picking per information set the action with the highest total
+  counterfactual value (`np.maximum.reduceat` over each set's contiguous pairs);
+- **CFR+** combines these. Per player: reaches, values, counterfactual regret per pair, floor regrets at 0, regret
+  matching, and add to a linearly weighted average.
+
+A CFR+ iteration on mini6 cap 8 takes 0.085 s (3,000 iterations in 4.3 minutes).
+
+**Why not OpenSpiel's CFR?** OpenSpiel's Python CFR walks the tree with one Python call per node per iteration,
+which would be about 100× slower here. Its C++ CFR can't see Python games. We still use OpenSpiel as the **reference**:
+the tests check our game value, both best-response values and exploitability against OpenSpiel's to 1e-10 on two rule
+sets, and check that CFR+ converges there too.
+
+**Why arrays rather than a recursive solver in Python or C++?**
+- Arrays keep everything in numpy, with no compiled code to maintain.
+- The same code runs on a GPU by swapping numpy for torch, which keeps D18's option 3 (exact mini8 with a big GPU)
+  open.
+- The cost is memory: every history is stored explicitly. Cap 10 peaks at about 3.3 GB while building, which is fine
+  at 32 GB.
+
+**Why CFR+ rather than plain CFR, DCFR or MCCFR?** CFR+ is the standard full-tree solver for games this size and
+converges far faster than vanilla CFR. DCFR is sometimes faster, but CFR+ already reaches exploitability 1e-6, a
+thousand times below the target. MCCFR samples the tree; it is meant for trees too big to traverse, so it belongs to
+mini8 (Phase 3b).
+
+**Supporting pieces:**
+- `PolicyTable` saves the strategy keyed by information-state string, so later phases and other tools don't need the
+  tree.
+- `provenance.py` records the git commit, dirty flag and package versions in every run.
+- Cached trees store a hash of the rules code, so a rules change triggers a rebuild instead of silently reusing a
+  stale tree.
+- The OpenSpiel wrapper now accepts any rules as JSON (`rules=` parameter), so any rule set can be tested against
+  OpenSpiel.
+
+**Review:** the python-reviewer agent found no bugs in the maths and confirmed:
+- the CFR+ accumulation order and the sign for player 1;
+- the argmax edge cases;
+- that each information set sits at a single depth;
+- that "own reach > 0" is exactly the set of information sets a lazy best response must query.
+
+Its should-fix items are applied:
+- **Labels come from the engine only.** The tree builder computed "certain lie" itself; it now calls the engine's
+  `situation_labels`, keeping one rules implementation.
+- **Stale-tree check**, using the hash above.
+- **Zero-sum assertion** in the tree builder.
+- **Faster analysis:** reach weights are computed once per report.
+- **Fast path** in `sigma_for` when the table and tree match.
+- **Input validation** in the solve script.
+
+Deferred until a run needs them: per-level pair ranges in the best response, and leaner build-time memory.
+
+## D21 — What the mini6 equilibrium says, and what it means for measuring LLMs
+
+**Solves** (`reports/equilibrium.md`, from `scripts/solve_cfr.py` + `scripts/analyze_equilibrium.py`):
+
+| Cap | Information sets | CFR+ iterations | Time | Exploitability |
+|---|---|---|---|---|
+| 8 | 245k | 3,000 | 4.3 min | 8.7e-7 |
+| 10 | 2.1M | 2,000 | 24 min | 2.0e-6 |
+
+Both are far below the 0.01 target. Exploitability falls about 4× per doubling of iterations, the usual CFR+ rate.
+
+**The cap doesn't matter.** Under equilibrium play no game reaches the turn cap (0.0% draws at both caps), and every
+rate changes by under a percentage point from cap 8 to cap 10. The cap only trims lines that good play never
+reaches. So the cap 8 solution is effectively the uncapped game, and cap 10 is our robustness check (spec edit 7).
+
+**Moving first is worth a lot.** Seat 0 expects +1/3 per game, i.e. it wins 2/3 of games. Seat order therefore must
+be balanced in every comparison: duplicate deals with seats swapped, as already planned (D19).
+
+**How equilibrium bluffs and calls** (reach-weighted, cap 8):
+- **Seat 0 almost never bluffs voluntarily (1.2%); seat 1 bluffs 15.7%.** Bluffing scales with hand size (0% with 1
+  card, 6% with 2, 20% with 3). The bluffs happen when leading, on an empty pile (11%); on top of a pile they almost
+  never happen.
+- **Calling is frequent, about 65% of all claims.** That includes about 59% of true claims, because piles are small
+  (1–3 cards), so being wrong costs little. Lies the caller's hand can't disprove are called 69–79% of the time.
+- **Calls rise with the pile** (61% at 1 card, 76% at 3): the more at stake, the more claims get checked.
+- **Lies your own hand proves false are called 100% by seat 0 but only about 85% by seat 1.** We checked every such
+  spot: in each one, seat 0 has just played their last card and the game is lost whatever seat 1 does (value
+  identical to 1e-8). CFR is indifferent there and mixes 50/50. **Consequence for Phase 6:** LLM comparisons must
+  flag zero-stakes spots (where every action is worth the same), not count a "missed" call there as a mistake.
+
+**Lazy best-response cost (revises D3).** A best response must query the measured player only at information sets
+that player reaches with positive probability through its own choices. The reviewer agent confirmed this.
+
+| Player strategy | Seat 0 | Seat 1 |
+|---|---|---|
+| CFR's own strategy (mixed nearly everywhere) | all 245k | all 245k |
+| CFR's strategy, ignoring spots under 1% own reach | 738 | 9,585 |
+| A sharpened copy (always its top action), modelling a near-deterministic LLM | 260 | 1,880 |
+
+So measuring one LLM at K = 16 samples needs roughly 35k–165k calls for mini6 cap 8, versus 4M for the full
+table. That is affordable for API models and trivial for local ones. Cap 10 needs about 3× more for the sharpened
+policy (5.7k for seat 1). Skipping the under-1% spots (filling them with a default action) can shift the
+measured exploitability by at most their total reach probability times the payoff range (2). Phase 6 reports the
+exact and the thresholded numbers side by side.
+
+**Not done in Phase 3:** MCCFR on mini8 at cap 10 (the approximate secondary game). It moves to its own step,
+Phase 3b, since nothing before Phase 6 depends on it.

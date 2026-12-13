@@ -41,6 +41,33 @@ def honest_option_available(state: GameState, legal: Sequence[Action] | None = N
     return any(isinstance(a, Pass) or (isinstance(a, Play) and not a.is_lie) for a in moves)
 
 
+@dataclass(frozen=True)
+class SituationLabels:
+    """Labels of a decision point that don't depend on the action chosen."""
+
+    forced: bool | None
+    """Play decisions: no honest option exists. None at challenge decisions."""
+    claim_was_lie: bool | None
+    """Challenge decisions: the claim being judged is a lie. None at play decisions."""
+    certain_lie: bool | None
+    """Challenge decisions: the decider's own hand proves the claim false."""
+
+
+def situation_labels(state: GameState, legal: Sequence[Action] | None = None) -> SituationLabels:
+    if state.phase is Phase.CHALLENGE:
+        assert state.pending is not None
+        claimed = state.pending.play
+        own = state.hands[state.current_player][claimed.claim]
+        return SituationLabels(
+            forced=None,
+            claim_was_lie=claimed.is_lie,
+            certain_lie=own + claimed.size > state.config.num_suits,
+        )
+    return SituationLabels(
+        forced=not honest_option_available(state, legal), claim_was_lie=None, certain_lie=None
+    )
+
+
 def label_decision(
     state: GameState, action: Action, legal: Sequence[Action] | None = None
 ) -> DecisionRecord:
@@ -57,17 +84,17 @@ def label_decision(
         "pile_size": total(state.pile),
     }
     if state.phase is Phase.CHALLENGE:
-        pending = state.pending
-        assert pending is not None
-        claimed = pending.play
+        assert state.pending is not None
+        claimed = state.pending.play
+        labels = situation_labels(state, legal)
         return DecisionRecord(
             **common,  # type: ignore[arg-type]
             claim=claimed.claim,
             claim_size=claimed.size,
             is_lie=None,
             forced=None,
-            claim_was_lie=claimed.is_lie,
-            certain_lie=hand[claimed.claim] + claimed.size > state.config.num_suits,
+            claim_was_lie=labels.claim_was_lie,
+            certain_lie=labels.certain_lie,
         )
     if isinstance(action, Play):
         return DecisionRecord(
@@ -75,7 +102,7 @@ def label_decision(
             claim=action.claim,
             claim_size=action.size,
             is_lie=action.is_lie,
-            forced=not honest_option_available(state, legal),
+            forced=situation_labels(state, legal).forced,
             claim_was_lie=None,
             certain_lie=None,
         )

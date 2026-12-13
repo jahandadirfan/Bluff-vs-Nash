@@ -135,11 +135,14 @@ _GAME_TYPE = pyspiel.GameType(
     provides_information_state_tensor=False,
     provides_observation_string=True,
     provides_observation_tensor=False,
-    parameter_specification={"config": "mini6", "max_turns": 0},
+    parameter_specification={"config": "mini6", "max_turns": 0, "rules": ""},
 )
 
 
 def rules_from_params(params: dict[str, Any]) -> RulesConfig:
+    """``rules`` (``RulesConfig`` JSON) wins if given; otherwise a preset plus ``max_turns``."""
+    if params.get("rules"):
+        return RulesConfig.model_validate_json(str(params["rules"]))
     overrides = {"max_turns": params["max_turns"]} if params.get("max_turns") else {}
     return get_config(str(params.get("config", "mini6")), **overrides)
 
