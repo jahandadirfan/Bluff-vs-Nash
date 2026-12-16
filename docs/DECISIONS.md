@@ -765,3 +765,166 @@ cap. About 40% of calls caught a bluff, and a round ends by everyone passing abo
 **For A2 (blueprint):** a full 7-player game takes about 0.2 s in this pure-Python engine. That is fine for the app,
 but MCCFR needs millions of game traversals. A2 will need a faster path, either a vectorised or compiled state, or a
 smaller training abstraction. The rules themselves stay defined here and are checked against it.
+
+## D28 — The app is a phone web app (PWA), built before the trained bot
+
+**Decision (user):** a Progressive Web App in React + TypeScript, served by the Python game server.
+
+**Why a PWA over native iOS/Android apps:**
+- **One codebase** runs on iPhone, Android and laptops. Friends open a link and can add it to their home screen.
+- **No app store:** no review, no $99/year Apple developer fee, and updates reach everyone instantly.
+- **Native stays possible:** a PWA can later be wrapped as a native app (e.g. Capacitor) if that is ever needed.
+
+**Why React + TypeScript over Svelte or Vue:** the largest ecosystem, the strongest testing tools (Vitest, Testing
+Library, Playwright for multi-phone end-to-end tests), and typed messages that mirror the server's pydantic models.
+
+**Why the server stays Python (FastAPI + WebSockets):**
+- **One rule engine:** it uses `bluffnash.engine.house` directly, so the rules exist once.
+- **Live updates:** WebSockets give instant play-by-play.
+- **Fairness:** the server is authoritative. Each phone receives only that seat's `observe()`, which is leak-tested
+  (D27), so nobody can cheat by inspecting the page.
+
+**Why build the app before the trained bot:**
+- Friends can play weeks earlier, with a simple bot (`ThumbBot`) in the bot seat.
+- Usability problems surface while they are cheap to fix.
+- Every game played is stored. When per-friend adaptation (A4) is built, it starts from real data about this group
+  instead of nothing.
+
+Blueprint training (A2) runs on the laptop in parallel. The bot seat is behind one interface (`HouseAgent`), so
+swapping in the trained bot changes nothing else.
+
+## D29 — Pivot: a personal advisor app, with the Nash–Shark dial and tell tags
+
+**Decision (user):** only the user uses the app. They play with real cards. They enter their friends' plays and
+their own, the AI recommends their moves, and it tracks each friend over time. This replaces the multiplayer table app
+in D28. The PWA and React + TypeScript choices still hold.
+
+**What it means technically:**
+- **No room server or friend phones.** The app sees exactly one player's information. It holds a *tracker*, which is
+  that player's observation built from inputs, with the house engine checking every entry for legality.
+- **Hidden cards:**
+  - **Card counting:** own hand, revealed cards, and the stacks each player picked up.
+  - **A particle filter:** samples of full deals that match everything entered. These give bluff probabilities and a
+    basis for evaluating moves.
+- **Friend profiles must handle censoring.** Whether a play was a bluff is seen only when someone calls it. Rates are
+  estimated with that in mind, not just from the revealed plays.
+
+**Nash–Shark dial:** one control from 0 (Nash) to 100 (Shark).
+- **0 (Nash):** the blueprint strategy, hard to exploit.
+- **100 (Shark):** best response to the friends' profiles, maximally exploiting.
+- **In between:** a mixture.
+- **Effective weight** = dial × the profile's confidence. With little data, even full Shark stays near Nash, so
+  thin evidence can't push the user into reckless play (D25).
+- **On screen:** the recommendation, the reason, and a "risk" figure: how much the move would lose if the profile is
+  wrong.
+
+**Tell tags:** optional, one tap, on any friend's play. A fixed set of behaviours people really show at a card table:
+
+| Group | Tags |
+|---|---|
+| Timing | Snap play, Long pause, Recounted cards |
+| Talk | Over-explains, Unusually quiet, Teasing / trash talk |
+| Confidence | Overconfident, Nervous laugh, Sighs / groans |
+| Eyes & hands | Avoids eye contact, Stares you down, Fidgety |
+
+The user can also add a custom tag.
+
+**How tags are modelled:**
+- **Hierarchy:** each (friend, tag) effect on bluffing is a Bayesian log-odds term. It is shrunk toward that tag's
+  effect across all friends, which in turn is shrunk toward zero. A tag means something only once the evidence says
+  so, and the confidence is shown ("41 examples").
+- **Untagged plays count as unknown, not as "no tag".** Tagging is optional, so a missing tag says nothing about
+  behaviour.
+- **Tags lock when a call is revealed.** Tags added after the reveal are kept for notes but never used for learning.
+  Otherwise hindsight ("of course he looked nervous") would leak into the model.
+- **Into recommendations:** tags shift the bluff probability for the current claim only by the learned amount, and
+  the reason says which tag moved it.
+
+## D30 — The tracker, and the public table split out of the house engine
+
+**What.** `bluffnash.advisor.tracker` turns what you enter at a real table into your view of the game: the same
+`HouseObservation` the engine's `observe()` gives your seat. You enter your hand once. Then:
+- a friend's play is just its size and claim;
+- your play is the cards you put down;
+- a call needs the flipped cards (your own fill in by themselves);
+- when a stack comes to you, it asks only for the cards you didn't already know.
+
+**The engine split.** Who acts next, finishing, set-asides and the end of the game depend only on public facts. That
+flow now lives in `engine/house/table.py` (a frozen `Table`). `HouseState` is the table plus where every card is, and
+moves cards by following the table's events. The tracker drives the same table functions from your inputs. So the
+"one rule engine" invariant holds: the rules are written once, and the app can't drift from the engine. All 33
+existing house tests passed unchanged after the split.
+
+**Why not re-run the full engine with guessed cards?** The tracker doesn't know friends' cards, and inventing them
+would mix belief into bookkeeping. The tracker holds only facts. Card counting (next step, a particle filter) sits on
+top and reads the tracker's `transfers` (which known cards went to whom, and how many unknown).
+
+**Checks on input.** Entries the rules don't allow raise `InputError` with a readable reason: wrong turn, a size or
+claim the rules don't allow, cards you don't hold, a fifth copy of a rank. Undo is free because every tracker is
+immutable: `Session` keeps the list and drops the last one.
+
+**Tests.**
+- 10 scenario tests.
+- A hypothesis replay test: simulate a game with the bots, feed one seat's view to the tracker, and require
+  `tracker.observation() == observe(state, seat)` after every move. A 40-game sweep checked 14,007 moves, including
+  205 pickups with unknown cards.
+
+## D31 — Card counting: a particle filter with a play model
+
+**What.** `bluffnash.advisor.belief` keeps 1000 particles. Each is one full guess of where every unseen card is, and
+each agrees with every fact the tracker holds. It answers two questions about the play on the table:
+- `p_can_be_true`: could the player have made it honestly?
+- `p_lie`: is it a bluff?
+
+The answer "certain lie" comes only from exact counting (`unseen_copies`), never from sampling. Sampled chances are
+kept off 0 and 1.
+
+**The first version was wrong, and the sweep showed it.** It treated a play's cards as a random draw from the hand,
+so a claim said nothing. Claims rated under 20% likely to be honest-able came true 35% of the time, because people
+claim ranks they hold. Now a `PlayModel` with three habits says how a hand leads to a claim, a play or a pass:
+- `stuck_bluff`: bluffs when it can't follow honestly;
+- `able_bluff`: bluffs anyway when it could play honestly;
+- `able_pass`: passes even though it could follow honestly.
+
+Each particle is weighted by how likely its hand was to do what was entered. Passing turned out to matter as much as
+claiming: without it, calibration was off by 0.1 even against a bot that plays exactly by the model. `RANDOM_PLAY` is
+the no-information model, and the hand-computed exact tests use it. Friend profiles (A4) will learn the three habits
+per friend. Until then, everyone gets the defaults.
+
+**How it stays exact and fast.**
+- **Lazy cards.** A play's cards aren't drawn until needed. For the play that can be called, the particle still holds
+  the hand it was made from, so "could it be true" and the weight of the flipped cards are exact formulas
+  (hypergeometric under the model), not lucky guesses.
+- **Pickups.** When you take a stack, each particle proposes who gave which of your picked-up cards and is weighted by
+  that split's chance over the proposal's. This is an unbiased estimate, vectorised, and costs the same however big
+  the stack is. The first version enumerated every split per particle and blew up on big stacks. One approximation
+  remains: within a single stack, a friend's cards are treated as a random draw from their hand.
+- **Sure cards.** Each friend has a floor of cards they surely hold, such as a stack they took with your cards in it,
+  less anything they've played since. Nothing ever moves those.
+- **Keeping particles varied.** Resampling makes copies, and in long games the median dropped to 105 distinct deals
+  out of 1000. Duplicates now get two card swaps between friends who have nothing in the stack, which brought the
+  median up to about 700. The swaps keep the sure cards and never touch the friend whose claim is on the table. The
+  cost is that old evidence fades slightly, which also makes the filter forgiving of a wrong habit model.
+- **Repair.** If no particle fits a reveal or a pickup, each particle tries to swap the needed cards in from other
+  unknown places. A particle that can't be repaired gets zero weight. Only if none can be repaired does the app say
+  "no deal fits": almost always a mistyped entry, which undo fixes.
+
+**Why a particle filter.** Exact inference over hidden hands is hopeless at 52 cards and 4–6 players. Plain card
+counting (per-rank tallies) can't use what reveals and pickups say about *who* holds what. Particles hold whole
+deals, so correlations (if Maya has the 7s, Ali doesn't) come for free. They are also what the recommender needs next:
+it simulates the rest of a round in sampled deals. numpy was chosen over a probabilistic-programming library because
+the model is small, custom and has to update in well under 100 ms on a phone-backed server.
+
+**Measured.**
+- 60 full games (7,998 updates) at 4–6 players, every invariant checked after every update, zero failures. About
+  4 ms per update on average, 86 ms at worst.
+- Against a bot that plays exactly by the model, bluff odds are calibrated within 0.06 in every band (Brier 0.093 vs
+  0.219 for the base rate).
+- Against ThumbBot, whose habits differ, odds stay informative (Brier 0.122 vs 0.217) but over-predict bluffs. That
+  gap is what friend profiles will close.
+
+**Tests.**
+- Exact hand-computed answers in a 6-card game: counting alone, a reveal, a pickup, and a claim as evidence.
+- Certainty only from counting, and determinism from the seed.
+- A hypothesis test of every invariant on full games with three kinds of bot.
+- A slow calibration test against the model-exact bot.

@@ -18,7 +18,7 @@ from bluffnash.engine.house.invariants import check_invariants
 from bluffnash.engine.house.observation import observe
 from bluffnash.engine.house.play import HouseAgent, play_game, replay_states
 from bluffnash.engine.house.rules import HouseRules, house_config
-from bluffnash.engine.house.state import HouseState, LastPlay, is_legal, legal_actions
+from bluffnash.engine.house.state import HouseState, is_legal, legal_actions
 
 FAST = settings(max_examples=60, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 
@@ -115,7 +115,7 @@ def _shuffle_hidden(state: HouseState, viewer: int, rng: np.random.Generator) ->
     new_last, new_rest, new_discard = new_piles[len(others) :]
     moved = replace(state, hands=tuple(hands), pile=C.add(new_last, new_rest), discard=new_discard)
     if hide_last and last is not None:
-        moved = replace(moved, last=LastPlay(last.player, Play(new_last, last.play.claim)))
+        moved = replace(moved, last_cards=new_last)
     return moved
 
 

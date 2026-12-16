@@ -26,6 +26,18 @@ def check_invariants(state: HouseState) -> None:
         raise InvariantError("cards on the stack with no callable play")
     if state.last is not None and state.last.play.claim != state.round_rank:
         raise InvariantError("the callable play claims a different rank than the round")
+    t = state.table
+    if t.hand_sizes != state.hand_sizes:
+        raise InvariantError("table hand sizes differ from the cards held")
+    if t.pile_size != C.total(state.pile) or t.discard_size != C.total(state.discard):
+        raise InvariantError("table stack or set-aside size differs from the cards")
+    if (t.last is None) != (state.last_cards is None):
+        raise InvariantError("the callable play's cards exist exactly when the table has one")
+    if t.last is not None and state.last_cards is not None:
+        if C.total(state.last_cards) != t.last.count:
+            raise InvariantError("the callable play's cards differ from its public size")
+        if not C.contains(state.pile, state.last_cards):
+            raise InvariantError("the callable play's cards are not in the stack")
     if any(log[-1][1] != hand for log, hand in zip(state.hand_log, state.hands, strict=True)):
         raise InvariantError("hand log out of step with the hands")
     if not state.is_terminal:
