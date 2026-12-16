@@ -122,14 +122,17 @@ Tooling: `uv`, `pytest` + `hypothesis` (property tests on the engine), `ruff`, `
   Opponent = CFR policy or another player. Observations never leak hidden cards.
 - **Done when:** Claude Desktop / Claude Code can play a full mini6 game against CFR through it.
 
-### Phase 6 — Evaluation suite (3–4 days)
+### Phase 6 — Evaluation suite (3–4 days) — ✅ built and checked on bots (D35); LLM runs wait for Phase 4
 - **Duplicate deals:** each deal played twice with seats swapped; ≥500 pairs per LLM vs CFR (success criterion 2).
 - **Metrics:** win rate/EV, bluff rate (forced vs voluntary), call rate, call precision/recall, all versus the CFR
   policy evaluated at the *same* info sets.
 - **Policy tables + exploitability** per LLM (spec edit 2); best-response EV per game with CIs.
 - **Situational sense:** regress LLM vs CFR bluff probability on pile size, cards left, forced flag.
 - Bootstrap 95% CIs (resample deal pairs). All at cap and cap+4.
-- **Done when:** `bluffnash eval configs/<run>.yaml --seed N` regenerates every table and figure.
+- **Decision values (added, D35):** every decision is graded by the value it gave up against the best move (CFR
+  as the opponent, best play afterwards); zero-stakes spots are counted apart, never as mistakes.
+- **Done when:** `uv run python scripts/run_eval.py configs/<run>.yaml --seed N` regenerates every table
+  (`reports/eval_<name>.md`). Figures move to Phase 8, with the report.
 
 ### Phase 6b — Adaptive exploiter (3–4 days)
 An agent that starts at CFR and learns to exploit a specific opponent (bots, LLMs, or a human) online. See D5.

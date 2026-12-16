@@ -13,25 +13,16 @@ import time
 from pathlib import Path
 
 from bluffnash.engine.config import get_config
-from bluffnash.provenance import engine_fingerprint, provenance
+from bluffnash.provenance import provenance
 from bluffnash.solvers.best_response import exploitability, game_value
 from bluffnash.solvers.cfr import CFRPlus
 from bluffnash.solvers.policy import PolicyTable
-from bluffnash.solvers.tree import GameTree, build_tree
+from bluffnash.solvers.tree import GameTree, load_or_build_tree
 
 
 def load_or_build(name: str, max_turns: int, cache: Path) -> tuple[GameTree, float]:
-    path = cache / f"tree_{name}_cap{max_turns}.npz"
     start = time.perf_counter()
-    config = get_config(name, max_turns=max_turns)
-    tree = GameTree.load(path) if path.exists() else None
-    if tree is not None and (tree.config != config or tree.engine_hash != engine_fingerprint()):
-        print(f"cached tree {path} is stale (rules or engine changed); rebuilding")
-        tree = None
-    if tree is None:
-        tree = build_tree(config)
-        cache.mkdir(parents=True, exist_ok=True)
-        tree.save(path)
+    tree = load_or_build_tree(get_config(name, max_turns=max_turns), cache)
     return tree, time.perf_counter() - start
 
 

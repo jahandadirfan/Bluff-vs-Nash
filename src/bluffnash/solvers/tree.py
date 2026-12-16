@@ -262,3 +262,17 @@ def build_tree(config: RulesConfig) -> GameTree:
         pair_is_challenge=np.asarray(pair_challenge, dtype=np.bool_),
         engine_hash=engine_fingerprint(),
     )
+
+
+def load_or_build_tree(config: RulesConfig, cache: Path) -> GameTree:
+    """The tree for ``config`` from ``cache`` if it is there and current, else built and saved."""
+    path = cache / f"tree_{config.name}_cap{config.max_turns}.npz"
+    if path.exists():
+        tree = GameTree.load(path)
+        if tree.config == config and tree.engine_hash == engine_fingerprint():
+            return tree
+        print(f"cached tree {path} is stale (rules or engine changed); rebuilding")
+    tree = build_tree(config)
+    cache.mkdir(parents=True, exist_ok=True)
+    tree.save(path)
+    return tree

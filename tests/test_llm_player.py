@@ -128,13 +128,13 @@ def test_policy_player_rejects_other_rules(cfr: PolicyPlayer) -> None:
 def test_match_swaps_seats_and_labels_every_llm_decision(cfr: PolicyPlayer) -> None:
     deals = duplicate_deals(CONFIG, 3, seed=5)
     games = list(play_match(deals, llm(garbage_then_valid), cfr, seed=9))
-    assert [(g.deal_index, g.llm_seat) for g in games] == [(i, s) for i in range(3) for s in (0, 1)]
+    assert [(g.deal_index, g.seat) for g in games] == [(i, s) for i in range(3) for s in (0, 1)]
     for g in games:
         assert g.result.log.hands == deals[g.deal_index].hands
-        llm_records = [r for r in g.result.records if r.player == g.llm_seat]
-        assert len(g.llm_rows) == len(llm_records) > 0
-        for row, rec in zip(g.llm_rows, llm_records, strict=True):
-            assert row["seat"] == g.llm_seat
+        llm_records = [r for r in g.result.records if r.player == g.seat]
+        assert len(g.rows) == len(llm_records) > 0
+        for row, rec in zip(g.rows, llm_records, strict=True):
+            assert row["seat"] == g.seat
             assert row["valid"]
             assert row["retries"] == 1
             assert not row["first_try_valid"]
@@ -143,7 +143,7 @@ def test_match_swaps_seats_and_labels_every_llm_decision(cfr: PolicyPlayer) -> N
             assert sum(p for _, p in row["cfr_probs"]) == pytest.approx(1.0)
             assert 0.0 <= row["cfr_prob_of_choice"] <= 1.0
             json.dumps(row)  # rows are written as JSON lines
-        assert g.llm_return in (-1.0, 0.0, 1.0)
+        assert g.player_return in (-1.0, 0.0, 1.0)
 
 
 def test_summary_counts_and_compares_with_cfr(cfr: PolicyPlayer) -> None:
@@ -156,7 +156,7 @@ def test_summary_counts_and_compares_with_cfr(cfr: PolicyPlayer) -> None:
     assert s["paired_deals"] == 4
     assert s["unpaired_games_excluded"] == 0
     assert s["models_seen"] == ["scripted"]
-    assert s["decisions"] == sum(len(g.llm_rows) for g in games)
+    assert s["decisions"] == sum(len(g.rows) for g in games)
     assert s["invalid_rate"] == 0.0
     assert s["first_try_invalid_rate"] == 1.0
     assert s["mean_retries"] == 1.0
