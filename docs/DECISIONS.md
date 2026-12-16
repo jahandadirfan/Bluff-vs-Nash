@@ -1034,3 +1034,29 @@ size; the screen doesn't change when the hidden cards do; the feed shows public 
 carry the Oracle's bluff chance; bad moves get readable errors; the X-ray opens only at the end and agrees with the
 feed; the dial changes the mix, not the game; same seed, same game. API: start, read back, move, readable 400s, 404,
 dial, X-ray 409 before the end, input validation. CI also type-checks and builds the web app.
+
+## D34 — Three players as a second chapter, after the 2-player results
+
+**What.** The research question gets a 3-player chapter (PLAN Phase 6c), done after the 2-player measurement and
+scoring. The 2-player game stays the headline.
+
+**Why not 3 players from the start.**
+- With 2 players, one player's gain is the other's loss. The equilibrium is a guarantee, "distance from perfect"
+  (exploitability) is one number, and CFR provably converges to it, which is why mini6 solved to 2e-6 (D20).
+- With 3 players there are many equilibria, playing one does not protect you if the others play another, a bad
+  call by one player can hand the game to a second (kingmaking), and CFR has no convergence guarantee.
+- Size (`reports/tree_sizes_3p.md`, measured with the extended `scripts/tree_size.py`): each extra 2 turns
+  multiplies a 3-player tree by about 30× (9× with 2). Only cap 6, 2 turns each, fits the full-tree solver, and a
+  third of random games are cut off there. Cap 8 is 56 million decision nodes, about 17× the largest 2-player solve,
+  roughly 50 GB as an explicit tree on a 32 GB laptop.
+
+**How it will work.**
+- External-sampling MCCFR (shared with Phase 3b) trains a 3-player blueprint, as Pluribus did for 6-player poker.
+  Sampling keeps memory to the regret tables instead of the whole tree.
+- The yardstick becomes the best-response gain for one seat with the other two fixed, which is still exact to
+  compute, plus places against the blueprint in the same seat on duplicate deals.
+- The chapter adds a question 2 players cannot ask: calling a bluff is a public good (the volunteer's dilemma).
+  Does the LLM call first, free-ride on others' calls, or over-call?
+
+**Tools.** `scripts/tree_size.py` gained `--players/--ranks/--suits/--hand` overrides and a seeded random-play
+draw rate, rather than a separate script, so 2- and 3-player sizes come from the same counting code.
