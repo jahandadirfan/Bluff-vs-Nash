@@ -1,6 +1,7 @@
-"""House-rules game state and transitions (D26).
+"""House-rules game state: the public table (``table.py``) plus where every card is (D26, D30).
 
-Turn flow. Seats are numbered in turn order; finished players are skipped.
+Turn flow (implemented once, in ``table.py``). Seats are numbered in turn order; finished players
+are skipped.
   Leading   (no stack): the leader names any rank and plays ``lead_min..lead_max`` cards. A player
             holding fewer than ``lead_min`` passes and the lead moves on, unless nobody can lead,
             in which case a short lead is allowed (otherwise the game could never end).
@@ -14,8 +15,8 @@ Turn flow. Seats are numbered in turn order; finished players are skipped.
             round ends by passes, or a call shows it was true. Play goes on for places until one
             player is left.
 
-Every step is one explicit action by ``current_player``; nothing happens automatically, so the game
-stays a clean extensive-form game for the blueprint solver.
+This module adds the cards: which ones each player holds, which are in the stack, which were set
+aside, and which cards the callable play really was. Card moves follow the table's events.
 """
 
 from dataclasses import dataclass, replace
@@ -24,15 +25,11 @@ import numpy as np
 
 from bluffnash.engine import cards as C
 from bluffnash.engine.actions import PASS, Action, Challenge, Pass, Play
-from bluffnash.engine.events import (
-    ChallengeEvent,
-    PassEvent,
-    PlayEvent,
-    RevealEvent,
-    SetAsideEvent,
-)
-from bluffnash.engine.house.events import FinishEvent, HouseEvent
+from bluffnash.engine.events import RevealEvent, SetAsideEvent
+from bluffnash.engine.house import table as T
+from bluffnash.engine.house.events import HouseEvent
 from bluffnash.engine.house.rules import HouseRules
+from bluffnash.engine.house.table import Table, place_scores
 from bluffnash.engine.state import HandChange, IllegalActionError
 
 __all__ = [
@@ -51,88 +48,88 @@ __all__ = [
 
 @dataclass(frozen=True, slots=True)
 class LastPlay:
-    """The most recent play of the round: the only one that can be called."""
+    """The most recent play of the round, with its real cards: the only one that can be called."""
 
     player: int
     play: Play
 
 
-def place_scores(num_players: int) -> tuple[float, ...]:
-    """Score for 1st, 2nd, ... place: evenly spaced from +1 to -1, summing to zero."""
-    n = num_players
-    return tuple((n + 1 - 2 * k) / (n - 1) for k in range(1, n + 1))
-
-
 @dataclass(frozen=True, slots=True)
 class HouseState:
-    config: HouseRules
+    table: Table
     hands: tuple[C.Counts, ...]
     pile: C.Counts
     discard: C.Counts
     """Stacks set aside after everyone passed: out of play for the rest of the game."""
-    current_player: int
-    round_rank: int | None
-    """The rank every play this round claims; None while the leader chooses."""
-    last: LastPlay | None
-    finished: tuple[int, ...]
-    """Players whose finish is confirmed, in finishing order."""
-    turn: int
-    """Decisions taken so far."""
-    history: tuple[HouseEvent, ...]
+    last_cards: C.Counts | None
+    """The real cards of the callable play (``table.last``); None when there is none."""
     hand_log: tuple[tuple[HandChange, ...], ...]
     """Per player, private: their hand after each change, keyed by public events so far."""
 
     def __deepcopy__(self, memo: dict[int, object]) -> "HouseState":
         return self  # immutable
 
+    # Public facts, read from the table.
+    @property
+    def config(self) -> HouseRules:
+        return self.table.config
+
+    @property
+    def current_player(self) -> int:
+        return self.table.current_player
+
+    @property
+    def round_rank(self) -> int | None:
+        return self.table.round_rank
+
+    @property
+    def finished(self) -> tuple[int, ...]:
+        return self.table.finished
+
+    @property
+    def turn(self) -> int:
+        return self.table.turn
+
+    @property
+    def history(self) -> tuple[HouseEvent, ...]:
+        return self.table.history
+
     @property
     def is_terminal(self) -> bool:
-        return (
-            len(self.finished) >= self.config.num_players - 1 or self.turn >= self.config.max_turns
-        )
+        return self.table.is_terminal
+
+    @property
+    def in_play(self) -> tuple[int, ...]:
+        return self.table.in_play
 
     @property
     def hand_sizes(self) -> tuple[int, ...]:
         return tuple(C.total(hand) for hand in self.hands)
 
     @property
-    def in_play(self) -> tuple[int, ...]:
-        """Seats not yet finished, in seat order."""
-        return tuple(p for p in range(self.config.num_players) if p not in self.finished)
+    def last(self) -> LastPlay | None:
+        public = self.table.last
+        if public is None or self.last_cards is None:
+            return None
+        return LastPlay(public.player, Play(self.last_cards, public.claim))
 
     def places(self) -> tuple[float, ...]:
-        """Each seat's place (1 = first). Finishers by finishing order; anyone still in (only at the
-        turn cap, or the last player) by cards left, fewest first. Ties share the average place."""
-        place = [0.0] * self.config.num_players
-        for k, p in enumerate(self.finished, start=1):
-            place[p] = float(k)
-        remaining = sorted(self.in_play, key=lambda p: self.hand_sizes[p])
-        start = len(self.finished) + 1
-        for i, p in enumerate(remaining):
-            tied = [k for k, q in enumerate(remaining) if self.hand_sizes[q] == self.hand_sizes[p]]
-            place[p] = start + i if len(tied) == 1 else start + sum(tied) / len(tied)
-        return tuple(place)
+        return self.table.places()
 
     def returns(self) -> tuple[float, ...]:
-        """Zero-sum place scores at the end; zeros before. Linear in place, so ties average."""
-        n = self.config.num_players
-        if not self.is_terminal:
-            return (0.0,) * n
-        return tuple((n + 1 - 2 * k) / (n - 1) for k in self.places())
+        return self.table.returns()
 
 
 # --- setup -------------------------------------------------------------------------------------
 
 
 def deal(config: HouseRules, rng: np.random.Generator, first_player: int) -> tuple[C.Counts, ...]:
-    """Shuffle and deal every card one at a time, starting with the seat after the starter, so the
-    seats after the starter get any extra cards."""
-    n = config.num_players
+    """Shuffle and deal every card in ``table.deal_order``."""
     deck = np.repeat(np.arange(config.num_ranks), config.num_suits)
     rng.shuffle(deck)
-    seats: list[list[int]] = [[] for _ in range(n)]
-    for i, rank in enumerate(deck.tolist()):
-        seats[(first_player + 1 + i) % n].append(rank)
+    seats: list[list[int]] = [[] for _ in range(config.num_players)]
+    for seat, rank in zip(T.deal_order(config, first_player), deck.tolist(), strict=True):
+        seats[seat].append(rank)
     return tuple(C.from_ranks(ranks, config.num_ranks) for ranks in seats)
 
 
@@ -151,21 +148,15 @@ def new_game(
     per_rank = C.add(out, tuple(sum(col) for col in zip(*hands, strict=True)))
     if any(count != config.num_suits for count in per_rank):
         raise ValueError(f"each rank must appear exactly {config.num_suits} times, got {per_rank}")
-    if any(C.total(hand) == 0 for hand in hands):
+    sizes = tuple(C.total(hand) for hand in hands)
+    if any(size == 0 for size in sizes):
         raise ValueError("every player must start with cards")
-    if not 0 <= first_player < n:
-        raise ValueError(f"first_player must be in [0, {n})")
     return HouseState(
-        config=config,
+        table=T.new_table(config, sizes, first_player, C.total(out)),
         hands=tuple(hands),
         pile=C.zeros(r),
         discard=out,
-        current_player=first_player,
-        round_rank=None,
-        last=None,
-        finished=(),
-        turn=0,
-        history=(),
+        last_cards=None,
         hand_log=tuple(((0, hand),) for hand in hands),
     )
 
@@ -179,72 +170,38 @@ def new_random_game(config: HouseRules, rng: np.random.Generator) -> HouseState:
 # --- legal actions -----------------------------------------------------------------------------
 
 
-def _lead_sizes(state: HouseState) -> range:
-    cfg = state.config
-    held = C.total(state.hands[state.current_player])
-    if held >= cfg.lead_min:
-        return range(cfg.lead_min, min(cfg.lead_max, held) + 1)
-    someone_can_lead = any(state.hand_sizes[p] >= cfg.lead_min for p in state.in_play)
-    return range(0) if someone_can_lead else range(1, held + 1)
-
-
-def _add_sizes(state: HouseState) -> range:
-    cfg = state.config
-    held = C.total(state.hands[state.current_player])
-    return range(cfg.add_min, min(cfg.add_max, held) + 1)
-
-
-def _can_call(state: HouseState) -> bool:
-    return state.last is not None and state.last.player != state.current_player
-
-
 def legal_actions(state: HouseState) -> list[Action]:
     """All legal actions for ``state.current_player``, in a fixed deterministic order."""
-    if state.is_terminal:
+    t = state.table
+    if t.is_terminal:
         return []
-    hand = state.hands[state.current_player]
-    if state.round_rank is None:
-        sizes = _lead_sizes(state)
-        leads: list[Action] = [
-            Play(cards, claim)
-            for claim in range(state.config.num_ranks)
-            for size in sizes
-            for cards in C.sub_multisets(hand, size)
-        ]
-        return leads or [PASS]
-    actions: list[Action] = [Challenge()] if _can_call(state) else []
+    hand = state.hands[t.current_player]
+    actions: list[Action] = [Challenge()] if T.can_call(t) else []
     actions += [
-        Play(cards, state.round_rank)
-        for size in _add_sizes(state)
+        Play(cards, claim)
+        for claim in T.claimable(t)
+        for size in T.play_sizes(t)
         for cards in C.sub_multisets(hand, size)
     ]
-    actions.append(PASS)
+    if T.can_pass(t):
+        actions.append(PASS)
     return actions
 
 
 def is_legal(state: HouseState, action: Action) -> bool:
     """Same answer as ``action in legal_actions(state)``, without listing every action."""
-    if state.is_terminal:
-        return False
-    leading = state.round_rank is None
+    t = state.table
     if isinstance(action, Challenge):
-        return not leading and _can_call(state)
+        return T.can_call(t)
     if isinstance(action, Pass):
-        return not leading or len(_lead_sizes(state)) == 0
+        return T.can_pass(t)
     if not isinstance(action, Play):
         return False
-    hand = state.hands[state.current_player]
-    sizes = _lead_sizes(state) if leading else _add_sizes(state)
     return (
-        len(action.cards) == state.config.num_ranks
+        len(action.cards) == t.config.num_ranks
         and all(c >= 0 for c in action.cards)
-        and (
-            0 <= action.claim < state.config.num_ranks
-            if leading
-            else action.claim == state.round_rank
-        )
-        and action.size in sizes
-        and C.contains(hand, action.cards)
+        and T.play_is_legal(t, action.size, action.claim)
+        and C.contains(state.hands[t.current_player], action.cards)
     )
 
 
@@ -258,10 +215,42 @@ def apply(state: HouseState, action: Action) -> HouseState:
     if isinstance(action, Play):
         new = _apply_play(state, action)
     elif isinstance(action, Challenge):
-        new = _apply_call(state)
+        assert state.last_cards is not None
+        new = _move_cards(state, T.apply_call(state.table, state.last_cards))
     else:
-        new = _apply_pass(state)
-    return _log_hand_changes(state, replace(new, turn=state.turn + 1))
+        new = _move_cards(state, T.apply_pass(state.table))
+    return _log_hand_changes(state, new)
+
+
+def _with_hand(hands: tuple[C.Counts, ...], player: int, hand: C.Counts) -> tuple[C.Counts, ...]:
+    return (*hands[:player], hand, *hands[player + 1 :])
+
+
+def _apply_play(state: HouseState, play: Play) -> HouseState:
+    p = state.current_player
+    return replace(
+        state,
+        table=T.apply_play(state.table, play.size, play.claim),
+        hands=_with_hand(state.hands, p, C.sub(state.hands[p], play.cards)),
+        pile=C.add(state.pile, play.cards),
+        last_cards=play.cards,
+    )
+
+
+def _move_cards(state: HouseState, table: Table) -> HouseState:
+    """Move the stack as the table's new events say: to a call's taker, or out of play."""
+    new = replace(state, table=table)
+    for event in table.history[len(state.history) :]:
+        if isinstance(event, RevealEvent):
+            taker = event.taker
+            new = replace(
+                new,
+                hands=_with_hand(new.hands, taker, C.add(new.hands[taker], new.pile)),
+                pile=C.zeros(len(new.pile)),
+            )
+        elif isinstance(event, SetAsideEvent):
+            new = replace(new, discard=C.add(new.discard, new.pile), pile=C.zeros(len(new.pile)))
+    return new if table.last is not None else replace(new, last_cards=None)
 
 
 def _log_hand_changes(before: HouseState, after: HouseState) -> HouseState:
@@ -273,99 +262,3 @@ def _log_hand_changes(before: HouseState, after: HouseState) -> HouseState:
         for entries, old, new in zip(after.hand_log, before.hands, after.hands, strict=True)
     )
     return replace(after, hand_log=log)
-
-
-def _next_in_play(state: HouseState, player: int) -> int:
-    """The next unfinished seat after ``player`` in turn order."""
-    n = state.config.num_players
-    for step in range(1, n + 1):
-        seat = (player + step) % n
-        if seat not in state.finished:
-            return seat
-    raise AssertionError("no player left in play")
-
-
-def _finish(state: HouseState, player: int) -> HouseState:
-    finished = (*state.finished, player)
-    return replace(
-        state,
-        finished=finished,
-        history=(*state.history, FinishEvent(player, len(finished))),
-    )
-
-
-def _new_round(state: HouseState, leader: int) -> HouseState:
-    return replace(state, current_player=leader, round_rank=None, last=None)
-
-
-def _with_hand(hands: tuple[C.Counts, ...], player: int, hand: C.Counts) -> tuple[C.Counts, ...]:
-    return (*hands[:player], hand, *hands[player + 1 :])
-
-
-def _apply_play(state: HouseState, play: Play) -> HouseState:
-    p = state.current_player
-    new = state
-    prev = state.last
-    if prev is not None and prev.player != p and C.total(state.hands[prev.player]) == 0:
-        new = _finish(new, prev.player)  # their last play is covered: it can't be called now
-    new = replace(
-        new,
-        hands=_with_hand(new.hands, p, C.sub(new.hands[p], play.cards)),
-        pile=C.add(new.pile, play.cards),
-        round_rank=play.claim,
-        last=LastPlay(p, play),
-        history=(*new.history, PlayEvent(p, play.size, play.claim)),
-    )
-    return replace(new, current_player=_next_in_play(new, p))
-
-
-def _apply_call(state: HouseState) -> HouseState:
-    last = state.last
-    assert last is not None
-    caller, claimer = state.current_player, last.player
-    lie = last.play.is_lie
-    taker = claimer if lie else caller
-    new = replace(
-        state,
-        hands=_with_hand(state.hands, taker, C.add(state.hands[taker], state.pile)),
-        pile=C.zeros(state.config.num_ranks),
-        history=(
-            *state.history,
-            ChallengeEvent(caller),
-            RevealEvent(claimer, caller, last.play.cards, lie, taker),
-        ),
-    )
-    if not lie and C.total(state.hands[claimer]) == 0:
-        new = _finish(new, claimer)
-    winner = caller if lie else claimer
-    leader = winner if winner not in new.finished else _next_in_play(new, winner)
-    return _new_round(new, leader)
-
-
-def _set_aside(state: HouseState, after: int) -> HouseState:
-    """Everyone passed: the stack leaves play and the next player after ``after`` leads."""
-    leader = _next_in_play(state, after)
-    new = replace(
-        state,
-        discard=C.add(state.discard, state.pile),
-        pile=C.zeros(state.config.num_ranks),
-        history=(*state.history, SetAsideEvent(C.total(state.pile), leader)),
-    )
-    return _new_round(new, leader)
-
-
-def _apply_pass(state: HouseState) -> HouseState:
-    p = state.current_player
-    new = replace(state, history=(*state.history, PassEvent(p)))
-    last = state.last
-    if last is None:  # a leader who can't lead
-        return replace(new, current_player=_next_in_play(new, p))
-    if last.player == p:  # the last player declined their extra chance
-        return _set_aside(new, p)
-    nxt = _next_in_play(new, p)
-    if nxt != last.player:
-        return replace(new, current_player=nxt)
-    if C.total(new.hands[nxt]) > 0:
-        return replace(new, current_player=nxt)  # extra chance: add more or pass
-    new = _finish(new, nxt)  # everyone passed on their last cards
-    return new if new.is_terminal else _set_aside(new, nxt)

@@ -168,7 +168,18 @@ An agent that starts at CFR and learns to exploit a specific opponent (bots, LLM
 - `reports/results.md` generated from run outputs; README presents headline figures and how to reproduce.
 - **Done when:** fresh clone + `uv sync` + documented commands reproduce headline numbers (success criterion 5).
 
-## App track — play with friends (D25)
+## App track — personal advisor (D29; supersedes the multiplayer table app of D28)
+The user plays with real cards and enters the table's plays. The app tracks the game from the user's view, counts
+cards, recommends moves through the Nash–Shark dial, and learns each friend, optional tell tags included. Order:
+redesign → tracker + card counting → first recommender (simulation against simple friend models) → PWA + small
+server → game night → blueprint (A2) and censoring-aware profiles with tells (A4) plug in. The A1–A6 notes below are
+from the multiplayer plan: A1 and A2 stand, A4 now learns from logged games, and A5 is replaced by the advisor app.
+
+## (Earlier) app track — play with friends (D25)
+**Order (D28):** A1 → app design → A5 app with a simple bot → home Wi-Fi game night → A6 hosting. A2 (blueprint)
+and then A4 (adaptation) run alongside and swap into the bot seat when ready. The app is a React + TypeScript PWA,
+served by a FastAPI + WebSocket server that runs the house engine.
+
 Goal: an app where 4–6 friends play one table against a bot that starts from a strong blueprint strategy and adapts
 heavily to each friend. It runs alongside the research phases and reuses the engine, the observation and leak tests,
 and the Phase 6b adapter. Order: the 2-player adapter is proven first (Phase 6b), because only there can its gains and
