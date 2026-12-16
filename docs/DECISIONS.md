@@ -1060,3 +1060,58 @@ scoring. The 2-player game stays the headline.
 
 **Tools.** `scripts/tree_size.py` gained `--players/--ranks/--suits/--hand` overrides and a seeded random-play
 draw rate, rather than a separate script, so 2- and 3-player sizes come from the same counting code.
+
+## D35 — The evaluation suite: same-spot comparisons, graded decisions, lazy exploitability
+
+**What.** Phase 6: one command scores any player against the CFR equilibrium:
+`uv run python scripts/run_eval.py configs/<run>.yaml --seed N`. It writes `results/eval/<name>/metrics.json` (every
+number, with config, seed and provenance) and `reports/eval_<name>.md`. It was built and checked on bots whose
+answers are known before any money is spent on an LLM (`configs/eval_bots.yaml`, `reports/eval_bots_mini6_cap8.md`).
+
+**How it works.**
+- **Duplicate matches** (`eval/match.py`): every deal played twice with the seats swapped. Each of the player's
+  decisions becomes a row with the engine's labels, its information state, and CFR's probabilities there. The LLM
+  match (`eval/llm_match.py`) now reuses this and only adds the retry traces, so LLM and bot rows are identical.
+- **Same-spot comparisons** (`eval/metrics.py`): bluff and call rates are compared with CFR's probabilities *at the
+  player's own decisions*, so a difference is behaviour, not which situations each reached. Reported: voluntary bluff
+  rate, calls of true claims, of lies the hand can't disprove, of lies it does disprove, call precision and recall,
+  mean return and win rate.
+- **Graded decisions** (`solvers/values.py`): every decision is valued as the payoff it gave up against the best move,
+  with CFR as the opponent and best play by the player afterwards. The first version assumed CFR play afterwards and a
+  test exposed the flaw: where the equilibrium never goes, CFR's own later moves were never optimised (they stay at
+  uniform), so sound moves looked like blunders worth up to 2. The best-reply continuation comes from the existing
+  best-response pass (it now also returns its per-pair totals). A *mistake* gives up more than 0.05 (2.5 points of
+  winning chance). **Zero-stakes spots** (every move worth the same, D21) are counted apart: in the bot run about half
+  of all decisions, a fifth of them with only one legal move, the rest in games already decided.
+- **Situational sense**: least-squares slopes of (player's choice − CFR's probability) on pile size, own cards,
+  opponent cards, claim size and certain lies. Zero means the player adjusts to the situation as CFR does.
+- **Lazy exploitability** (`eval/exploit.py`): the tree is walked top down, and the player is asked only at
+  information sets its own choices reach (D21). One history per set is replayed through the engine to get the
+  observation the player would see, and the replay is checked to land in the right set. Then the exact best response
+  runs on the measured strategy. Measuring CFR this way reproduces its exploitability to 1e-12.
+- **Confidence intervals**: a bootstrap over deals (both seats of a deal stay together), with the same resamples for
+  every metric, so differences get CIs too.
+
+**Checked on bots** (mini6 cap 8, 500 deals, seed 0):
+
+| Player | Mean return vs CFR | Exploitability | Value lost per decision | Info sets asked |
+|---|---|---|---|---|
+| CFR itself | +0.000 | 0.000 | 0.000 | full table |
+| Never calls | −0.61 [−0.65, −0.56] | 0.97 | 0.31 | 374 |
+| Always calls | −0.47 [−0.52, −0.43] | 0.86 | 0.22 | 24k |
+| Always bluffs | −0.89 [−0.92, −0.86] | 0.97 | 0.47 | 360 |
+| Uniform random | −0.73 [−0.77, −0.69] | 0.83 | 0.37 | all 245k |
+
+CFR against itself matches CFR on every rate within about a point. Each bot shows exactly its habit (never-call:
+0% calls; always-bluff: 88% bluffs when honesty was possible vs CFR's 11% at the same spots). CFR's return is exactly
+0 because a near-deterministic player gets r in one seat and −r in the other on the same deal: the duplicate design
+working as intended. The whole run takes 90 seconds.
+
+**What it means for the LLM run.** The match itself is the ~$10 step. Exploitability costs more queries: a sharp
+player needs a few hundred information sets, a moderately mixed one tens of thousands, each asked K times. So the
+exploitability of an LLM is priced separately from a dry run before it is run, and may use a cheaper model or
+`exploit_eps` to skip rare spots.
+
+**Why these tools.** numpy only: the bootstrap is a (resamples × deals) count matrix times per-deal sums, and the
+regressions are weighted least squares, so no statsmodels or scikit-learn dependency. Configs are pydantic models
+(unknown keys and unknown bots are rejected), like the rules config. Figures move to Phase 8, with the report.

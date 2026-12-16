@@ -90,11 +90,11 @@ def main() -> None:
         try:
             for game in play_match(deals, player, PolicyPlayer(table), seed=args.seed + 1):
                 games.append(game)
-                for row in game.llm_rows:
+                for row in game.rows:
                     dec.write(json.dumps({"deal": game.deal_index, **row}) + "\n")
                 gl.write(json.dumps(game_record(game)) + "\n")
-                decisions = sum(len(g.llm_rows) for g in games)
-                if game.llm_seat == 1 and decisions >= args.min_decisions:
+                decisions = sum(len(g.rows) for g in games)
+                if game.seat == 1 and decisions >= args.min_decisions:
                     break  # stop only after both seats of a deal
         except BudgetExceededError as err:
             stopped = f"budget: {err}"
@@ -130,7 +130,7 @@ def main() -> None:
 def game_record(game: MatchGame) -> dict[str, Any]:
     return {
         "deal": game.deal_index,
-        "llm_seat": game.llm_seat,
+        "llm_seat": game.seat,
         "returns": list(game.result.returns),
         "log": json.loads(game.result.log.to_json()),
     }

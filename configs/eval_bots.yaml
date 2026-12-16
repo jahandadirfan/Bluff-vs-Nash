@@ -1,0 +1,16 @@
+# Phase 6 check: the evaluation suite on players whose answers are known before any LLM is run.
+# CFR against itself must come out level, and each habit bot must show its habit and its cost.
+#   uv run python scripts/run_eval.py configs/eval_bots.yaml --seed 0
+name: bots_mini6_cap8
+game:
+  config: mini6
+  max_turns: 8
+policy: results/cfr/mini6_cap8/policy.npz
+deals: 500
+resamples: 1000
+players:
+  - {name: cfr, kind: cfr}
+  - {name: never_call, kind: bot, bot: never_call}
+  - {name: always_call, kind: bot, bot: always_call}
+  - {name: always_bluff, kind: bot, bot: always_bluff}
+  - {name: uniform, kind: bot, bot: uniform}
