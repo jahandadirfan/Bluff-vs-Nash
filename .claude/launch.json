@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "glass-mind-bluff",
+      "runtimeExecutable": "uv",
+      "runtimeArgs": ["run", "python", "-m", "bluffnash.web"],
+      "port": 8000
+    }
+  ]
+}
