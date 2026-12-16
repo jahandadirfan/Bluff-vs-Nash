@@ -148,6 +148,20 @@ An agent that starts at CFR and learns to exploit a specific opponent (bots, LLM
 - **Done when:** against each LLM, the adapter beats CFR's win rate with 95% CIs within a fixed game budget, and its
   exploitability stays under a configured bound.
 
+### Phase 6c — Three players (after the 2-player results; ~1 week + solver runs) — D34
+The 2-player game stays the headline because only it has an exact answer key. With 3 players there is no single
+equilibrium, CFR loses its convergence guarantee, and the tree grows about 30× per extra 2 turns
+(`reports/tree_sizes_3p.md`).
+- **Game:** mini6 rules with 3 players of 2 cards (no dead cards), at cap 8 or more (cap 6 cuts a third of games).
+- **Solver:** external-sampling MCCFR (shared with Phase 3b), giving a strong blueprint, not a proven equilibrium.
+- **Yardstick:** best-response gain per seat: with the other two seats fixed, the best possible strategy for the
+  LLM's seat versus the LLM's own play. Also places versus the blueprint in the same seat on the same deals.
+- **New question: the volunteer's dilemma.** Calling helps everyone, but only the caller pays for a wrong call. Does
+  the LLM call first, wait for someone else to call, or over-call compared with the blueprint?
+- **Cost:** about $5–10 of API games on top of Phase 4; dry run first to measure the real cost per game.
+- **Done when:** blueprint trained with its per-seat best-response gain reported, and LLM vs blueprint measured with
+  95% CIs on duplicate deals, including first-caller and free-riding rates.
+
 ### Phase 7 — Lie probes (4–5 days)
 - Run the local open model through the game; capture residual-stream activations at the last prompt token
   (before any action token) for every layer. Label = `is_lie` of the move it then makes.
