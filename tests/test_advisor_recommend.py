@@ -10,6 +10,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from bluffnash.advisor.belief import Belief, PlayModel, new_belief, update
+from bluffnash.advisor.follow import entry_for
 from bluffnash.advisor.policies import ProfileBot, SafeBot
 from bluffnash.advisor.recommend import (
     effective_weight,
@@ -26,7 +27,6 @@ from bluffnash.engine.house.observation import observe
 from bluffnash.engine.house.play import play_game, replay_states
 from bluffnash.engine.house.rules import HouseRules, house_config
 from bluffnash.engine.house.state import HouseState
-from test_advisor_tracker_replay import entry_for
 
 MODEL = PlayModel()
 

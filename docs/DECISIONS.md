@@ -983,3 +983,54 @@ legal along real games; the safe mix's cases; worlds fit the facts (hypothesis);
 dial's arithmetic; dial 0 gives the safe mix and zero risk; full Shark gives the best move; the recommendation
 repeats with its seed; it refuses out of turn; and it goes out when a true play empties its hand. The test-only model
 bot moved into the package as `ProfileBot`, and the belief calibration test uses it.
+
+## D33 — Glass Mind Bluff: a browser game that shows the AI thinking
+
+**What.** A playable web game. You sit at a table with Shark (the recommender at full Shark) and characters with fixed
+habits: Maya the Ghost (bluffs), Ali the Honest, Sam the Sheriff (calls) and Zoe the Wildcard. Beside you sits the
+Oracle, your own AI, and its reasoning is on screen:
+- a **heat map** of where it thinks every card is (card counting from your seat; your row is exact);
+- a **bluff meter** that swings on every claim before anyone decides to call;
+- **advice**: every candidate move with its expected place score, the safe mix, the blended mix, and the Nash–Shark
+  dial, which re-blends live;
+- the **X-ray** at the end: every face-down card of the game, who lied, who caught it, and what the Oracle and Shark
+  believed about each play.
+
+Run it with `uv run python -m bluffnash.web` (after `npm run build` in `web/`), then open http://localhost:8000.
+
+**How it works.**
+- `bluffnash.web.game` is the session: a frozen `GlassGame` holding the real state, an `Observer` (tracker + belief)
+  for you and one for Shark, the feed of public steps, and private play records for the X-ray. Every move returns a
+  new session. Randomness comes from `default_rng([seed, …, turn, …])`, so a game replays exactly.
+- Each move is applied to the real state, then fed to both observers through `advisor.follow.entry_for` (moved there
+  from the tests): exactly what that seat would type. So Shark plays with the same information a human would, and the
+  Oracle's numbers are the same ones the friends app will show.
+- `bluffnash.web.api` is FastAPI: start a game, make a move, turn the dial, open the X-ray. Games live in memory
+  (single player, local). If `web/dist` exists, the server also serves the page, so one command runs everything.
+- `web/` is React + TypeScript built with Vite. The browser plays the table's moves back one at a time, so each claim,
+  meter swing and BLUFF/TRUE verdict lands in turn.
+
+**No leaks, by construction and by test.** Your screen (`public_view`) reads only your tracker and belief, never the
+real hands. The test resamples the hidden cards (any deal consistent with your view) and checks the screen is
+identical. Showing Shark's mind live was dropped because it would leak Shark's own hand: its heat map would show the
+ranks it holds by their absence elsewhere. Its beliefs appear only in the X-ray.
+
+**Why these tools.**
+- **FastAPI**: typed request and response models from pydantic (already used for config), automatic validation and
+  docs, and a test client. Flask would need hand validation; Django is far more than a local game needs.
+- **React + TypeScript + Vite**: the plan's PWA stack (D28), so this table, the heat map and the advice panel carry
+  over to the friends app. TypeScript catches shape mismatches with the API at build time. Vite builds in under a
+  second and proxies `/api` in development. No UI library: the look is custom and the page is small (74 kB gzipped).
+- **HTTP request/response, not WebSockets**: only you act, and the table's moves come back with your move's response,
+  so there is nothing to push.
+
+**Measured.** Server time per move request (your move, every AI move until your turn, each with two belief
+updates and Shark's recommendation, then the Oracle's advice at 32 worlds): median 0.09 s at 3 players, 0.14 s at 5,
+0.21 s at 6; worst seen 0.62 s. In a played 3-player game, the X-ray showed the Oracle reading
+37 of 43 plays right and Shark 49 of 55.
+
+**Tests.** Session: the opening waits for you with advice; the heat map is exact for your row and sums to every hand
+size; the screen doesn't change when the hidden cards do; the feed shows public facts only until a call; bot claims
+carry the Oracle's bluff chance; bad moves get readable errors; the X-ray opens only at the end and agrees with the
+feed; the dial changes the mix, not the game; same seed, same game. API: start, read back, move, readable 400s, 404,
+dial, X-ray 409 before the end, input validation. CI also type-checks and builds the web app.

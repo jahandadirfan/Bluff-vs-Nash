@@ -10,13 +10,13 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from bluffnash.advisor.belief import PlayModel, check_belief, new_belief, p_lie, update
+from bluffnash.advisor.follow import entry_for
 from bluffnash.advisor.policies import ProfileBot
 from bluffnash.advisor.tracker import apply, new_tracker
 from bluffnash.engine.actions import Play
 from bluffnash.engine.house.bots import RandomBot, ThumbBot
 from bluffnash.engine.house.play import HouseAgent, play_game, replay_states
 from bluffnash.engine.house.rules import HouseRules, house_config
-from test_advisor_tracker_replay import entry_for
 
 MODEL = PlayModel(stuck_bluff=0.5, able_bluff=0.15, able_pass=0.1)
 

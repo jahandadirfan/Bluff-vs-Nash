@@ -10,10 +10,12 @@ requires-python = ">=3.12,<3.13"
 license = "MIT"
 dependencies = [
     "anthropic>=2.20.0",
+    "fastapi>=0.168.1",
     "numpy>=2.5.5",
     "open-spiel>=2.0.2",
     "pydantic>=2.14.4",
     "pyyaml>=6.0.4",
+    "uvicorn[standard]>=0.58.0",
 ]
 
 [build-system]
@@ -22,6 +24,7 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "httpx>=0.29.0",
     "hypothesis>=6.173.2",
     "mypy>=2.4.1",
     "pytest>=9.2.0",
