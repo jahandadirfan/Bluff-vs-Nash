@@ -6,20 +6,14 @@ stack and the set-aside cards cannot leak in by accident.
 
 from dataclasses import dataclass
 
-from bluffnash.engine.cards import Counts, total
+from bluffnash.engine.cards import Counts
 from bluffnash.engine.house.events import HouseEvent
 from bluffnash.engine.house.rules import HouseRules
 from bluffnash.engine.house.state import HouseState
+from bluffnash.engine.house.table import PublicPlay
 from bluffnash.engine.state import HandChange
 
-
-@dataclass(frozen=True, slots=True)
-class PublicPlay:
-    """The callable play as everyone sees it: who, how many cards, which rank. Not the cards."""
-
-    player: int
-    count: int
-    claim: int
+__all__ = ["HouseObservation", "PublicPlay", "observe"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,19 +37,19 @@ class HouseObservation:
 def observe(state: HouseState, player: int) -> HouseObservation:
     if not 0 <= player < state.config.num_players:
         raise ValueError(f"player {player} out of range for {state.config.num_players} players")
-    last = state.last
+    t = state.table
     return HouseObservation(
         player=player,
-        config=state.config,
-        current_player=state.current_player,
+        config=t.config,
+        current_player=t.current_player,
         hand=state.hands[player],
-        hand_sizes=state.hand_sizes,
-        pile_size=total(state.pile),
-        discard_size=total(state.discard),
-        round_rank=state.round_rank,
-        last=None if last is None else PublicPlay(last.player, last.play.size, last.play.claim),
-        finished=state.finished,
-        turn=state.turn,
-        history=state.history,
+        hand_sizes=t.hand_sizes,
+        pile_size=t.pile_size,
+        discard_size=t.discard_size,
+        round_rank=t.round_rank,
+        last=t.last,
+        finished=t.finished,
+        turn=t.turn,
+        history=t.history,
         hand_log=state.hand_log[player],
     )
