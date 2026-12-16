@@ -51,6 +51,9 @@ class PlayModel:
     """Chance a player who could play honestly bluffs anyway."""
     able_pass: float = 0.1
     """Chance a player who could follow honestly passes instead."""
+    call_rate: float = 0.3
+    """Chance of calling when a call is allowed, whatever the hand. The filter reads nothing from
+    calls; the recommender's rollouts use it to play friends."""
 
 
 RANDOM_PLAY = PlayModel(stuck_bluff=0.5, able_bluff=1.0, able_pass=0.5)
@@ -157,6 +160,57 @@ def p_lie(belief: Belief, tracker: Tracker) -> float | None:
     honest[last.claim] = last.count
     true = _p_cards(belief.pools[:, seat], play, belief.models[seat], honest)
     return min(float(belief.weights @ (1.0 - true)), 1.0 - _floor(belief))
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class Deals:
+    """``k`` full deals drawn from the belief: where every card is, in each."""
+
+    hands: IntArray
+    """(k, seats, ranks), your own hand included."""
+    pile: IntArray
+    """(k, ranks): the current stack."""
+    last: IntArray | None
+    """(k, ranks): the real cards of the callable play; None when there is none."""
+    discard: IntArray
+    """(k, ranks): every set-aside card."""
+
+
+def sample_deals(belief: Belief, tracker: Tracker, k: int, rng: np.random.Generator) -> Deals:
+    """Draw ``k`` particles by weight and draw the cards of their plays still pending."""
+    weights = belief.weights / belief.weights.sum()
+    idx = rng.choice(len(weights), size=k, p=weights)
+    sub = replace(
+        belief,
+        pools=belief.pools[idx],
+        held=belief.held[idx],
+        out=belief.out[idx],
+        weights=np.full(k, 1.0 / k),
+    )
+    r = belief.pools.shape[2]
+    last = tracker.table.last
+    last_cards: IntArray | None = None
+    if last is not None and last.player != belief.me:
+        before = sub.held[:, last.player].copy()
+        sub = _draw_pending(sub, rng, seats=(last.player,))
+        last_cards = sub.held[:, last.player] - before
+    elif last is not None:
+        mine = tracker.stack[-1].cards
+        assert mine is not None
+        last_cards = np.tile(np.array(mine, dtype=np.int64), (k, 1))
+    sub = _draw_pending(sub, rng)
+    known = np.zeros(r, dtype=np.int64)
+    for segment in tracker.stack:
+        if segment.cards is not None:
+            known += np.array(segment.cards, dtype=np.int64)
+    hands = sub.pools.copy()
+    hands[:, belief.me] = np.array(tracker.hand, dtype=np.int64)
+    return Deals(
+        hands=hands,
+        pile=sub.held.sum(axis=1) + known,
+        last=last_cards,
+        discard=sub.out + np.array(tracker.known_out, dtype=np.int64),
+    )
 
 
 def _floor(belief: Belief) -> float:

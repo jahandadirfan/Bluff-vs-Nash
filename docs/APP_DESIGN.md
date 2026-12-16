@@ -61,6 +61,6 @@ play counts as unknown, not as "no tell". Tags lock at the reveal (D29).
 1. Tracker: inputs → observation, legality checks, undo, own-hand bookkeeping. Tested against replayed engine games:
    feed one player's view of a logged game and compare it with `observe()`.
 2. Particle filter and card counting, checked for calibration on simulated games where the truth is known.
-3. A first recommender (heuristic Nash end + simulation) and the dial.
+3. A first recommender (heuristic Nash end + simulation) and the dial. ✅ D32
 4. API and PWA screens, then a real game night.
 5. Tags and profiles (A4); then the blueprint (A2) replaces the heuristic Nash end.

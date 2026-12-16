@@ -928,3 +928,58 @@ the model is small, custom and has to update in well under 100 ms on a phone-bac
 - Certainty only from counting, and determinism from the seed.
 - A hypothesis test of every invariant on full games with three kinds of bot.
 - A slow calibration test against the model-exact bot.
+
+## D32 — The first recommender: rollouts in sampled worlds, blended by the Nash–Shark dial
+
+**What.** `bluffnash.advisor.recommend.recommend(tracker, belief, rng, dial=…, confidence=…)` returns every candidate
+move with its value, the safe mix, the blended mix, one move drawn from it (`pick`), the best move, the effective
+weight, a risk figure and the bluff chance of the play you could call. It refuses when it isn't your turn.
+
+**How it works.**
+1. **Worlds.** `belief.sample_deals` draws particles by weight and fills in the cards of plays not yet drawn;
+   `sample_worlds` turns each into a full `HouseState`. A world agrees with everything you know: the hypothesis test
+   checks that `observe(world, me)` equals the tracker's view and that every engine invariant holds.
+2. **Candidates** (`policies.candidates`): call, pass, every honest play, and one bluff per size (as many true cards as
+   possible, the rest the loneliest ranks you hold, since those are hardest to play honestly later). When leading, the
+   bluff claims the rank you hold most of. This keeps the list short (median 6–7 moves) instead of every multiset.
+3. **Rollouts.** Each move is played in each world, then the game runs on for a horizon (6 turns per seat), friends
+   played by `ProfileBot` (exactly their `PlayModel`, now with a `call_rate` habit) and you by `SafeBot`. At the
+   horizon, the engine's own turn-cap rule places the players still in by cards left, so the value is a place score
+   (+1 first … −1 last) and no separate evaluation function is invented. Every move sees the same worlds and the same
+   random numbers (common random numbers), so differences between moves aren't drowned by luck.
+4. **The dial** (D29). `weight = dial × confidence`; `mix = (1 − weight) × safe + weight × best`. Confidence comes from
+   the friend profiles (A4); until then the caller passes it.
+5. **Risk.** The same rollouts with every friend played as an average player (the prior): the safe mix's value minus
+   the recommended mix's, at least 0. "If Maya is really average, this costs you 0.04 of a place score." When the
+   profiles equal the prior, the second pass is skipped.
+
+**The Nash end for now** (`safe_mix`): call only at a bluff chance of 0.9 or more, play every true card you can, and
+when stuck bluff one card 20% of the time, else pass. It is a placeholder for the blueprint (A2).
+
+**Measured** (scratch scripts, 24 paired deals per row, the advisor at full Shark, 32 worlds):
+
+| Friends | Table | Safe heuristic | Advisor | Advisor − safe (95% CI) |
+|---|---|---|---|---|
+| Average habits | 4 | −0.03 | +0.83 | +0.86 ± 0.28 |
+| Bluff-heavy | 4 | −0.94 | +0.67 | +1.61 ± 0.19 |
+| Bluff-heavy, but believed average | 4 | −0.94 | +0.61 | +1.56 ± 0.20 |
+| Average habits | 6 | −0.23 | +0.80 | +1.03 ± 0.28 |
+
+About 0.2 s per recommendation (worst seen 0.6 s) at 48 worlds.
+
+**How to read it.** The gains are against simple bots that pick play sizes at random, so they overstate what to expect
+against real friends. Two findings stand anyway. The safe heuristic is weak: it almost never calls, and bluff-heavy
+friends crush it. That makes the blueprint (A2) the priority for the Nash end. And the rollouts hold up when the
+profile is wrong, because card counting and the rollouts themselves still see the cards.
+
+**Why rollouts and not a solver here.** Equilibrium search for 4–6 players with hidden hands has no guarantees and
+costs far too much per move. Rollouts over particles are the standard practical answer (determinized Monte Carlo):
+simple, easy to test, and they reuse the engine, so no rule is re-implemented. Their known weakness is that each world
+pretends everyone sees the cards, which the short horizon and realistic friend models keep in check. The blueprint
+(A2) will replace both `SafeBot` and the Nash end.
+
+**Tests.** Rollout players only make legal moves; `table_of` rebuilds the table from any seat's view; candidates are
+legal along real games; the safe mix's cases; worlds fit the facts (hypothesis); rollouts repeat with their seed; the
+dial's arithmetic; dial 0 gives the safe mix and zero risk; full Shark gives the best move; the recommendation
+repeats with its seed; it refuses out of turn; and it goes out when a true play empties its hand. The test-only model
+bot moved into the package as `ProfileBot`, and the belief calibration test uses it.
