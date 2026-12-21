@@ -6,6 +6,8 @@ same spots and the value of every decision (``eval.metrics``), and how exploitab
 regenerates the same tables (``scripts/run_eval.py``, ``eval.report``).
 """
 
+import json
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
@@ -35,16 +37,21 @@ class GameSpec(BaseModel):
 class PlayerSpec(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     name: str
-    kind: Literal["cfr", "bot"]
+    kind: Literal["cfr", "bot", "llm_run"]
     bot: str | None = None
     """For ``kind: bot``: a name from ``eval.strategies.BOTS``."""
+    run: Path | None = None
+    """For ``kind: llm_run``: a directory written by ``scripts/run_llm_match.py``. Its games are
+    scored as recorded (no new API calls), so its exploitability is not measured."""
 
     @model_validator(mode="after")
-    def _check_bot(self) -> "PlayerSpec":
+    def _check_kind(self) -> "PlayerSpec":
         if self.kind == "bot" and self.bot not in BOTS:
             raise ValueError(f"bot must be one of {sorted(BOTS)}, got {self.bot!r}")
-        if self.kind == "cfr" and self.bot is not None:
-            raise ValueError("a cfr player takes no bot name")
+        if self.kind != "bot" and self.bot is not None:
+            raise ValueError(f"a {self.kind} player takes no bot name")
+        if (self.kind == "llm_run") != (self.run is not None):
+            raise ValueError("an llm_run player needs run, and only it takes one")
         return self
 
 
@@ -66,6 +73,41 @@ class EvalConfig(BaseModel):
         if len(set(names)) != len(names):
             raise ValueError(f"player names must be unique: {names}")
         return self
+
+
+@dataclass(frozen=True)
+class RecordedGame:
+    """A game read back from a recorded LLM run."""
+
+    deal_index: int
+    seat: int
+    returns: tuple[float, ...]
+    rows: tuple[dict[str, Any], ...]
+
+    @property
+    def player_return(self) -> float:
+        return self.returns[self.seat]
+
+
+def load_llm_run(run_dir: Path, rules: RulesConfig) -> list[RecordedGame]:
+    """The games of a recorded LLM run, each with its decision rows, checked against ``rules``."""
+    summary = json.loads((run_dir / "summary.json").read_text())
+    if RulesConfig.model_validate(summary["settings"]["rules"]) != rules:
+        raise ValueError(f"{run_dir} was played with different rules than the config's game")
+    rows: dict[tuple[int, int], list[dict[str, Any]]] = {}
+    for line in (run_dir / "decisions.jsonl").read_text().splitlines():
+        row = json.loads(line)
+        rows.setdefault((row.pop("deal"), row["seat"]), []).append(row)
+    games = []
+    for line in (run_dir / "games.jsonl").read_text().splitlines():
+        g = json.loads(line)
+        key = (g["deal"], g["llm_seat"])
+        games.append(RecordedGame(key[0], key[1], tuple(g["returns"]), tuple(rows.pop(key, []))))
+    if rows:
+        raise ValueError(
+            f"{run_dir}: decisions for games that are not in games.jsonl: {sorted(rows)}"
+        )
+    return games
 
 
 def _strategy(spec: PlayerSpec, cfr: PolicyPlayer) -> Strategy:
@@ -100,6 +142,12 @@ def run_eval(config: EvalConfig, seed: int) -> dict[str, Any]:
     deals = duplicate_deals(rules, config.deals, seed)
     players: dict[str, Any] = {}
     for spec in config.players:
+        if spec.kind == "llm_run":
+            recorded = load_llm_run(Path(str(spec.run)), rules)
+            report = evaluate(recorded, values, seed=seed + 2, resamples=config.resamples)
+            players[spec.name] = {"spec": spec.model_dump(mode="json"), "exploitability": None}
+            players[spec.name] |= to_jsonable(report)
+            continue
         strategy = _strategy(spec, cfr)
         games = list(play_duplicate(deals, StrategyAgent(strategy), cfr, seed + 1))
         report = evaluate(games, values, seed=seed + 2, resamples=config.resamples)
@@ -108,9 +156,10 @@ def run_eval(config: EvalConfig, seed: int) -> dict[str, Any]:
         else:
             measured = measure_policy(tree, strategy, eps=config.exploit_eps)
             exploit = _exploit(tree, measured.sigma, v0, measured.queried)
-        players[spec.name] = {"spec": spec.model_dump(), "exploitability": exploit} | to_jsonable(
-            report
-        )
+        players[spec.name] = {
+            "spec": spec.model_dump(mode="json"),
+            "exploitability": exploit,
+        } | to_jsonable(report)
     return {
         "name": config.name,
         "seed": seed,

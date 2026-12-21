@@ -22,9 +22,10 @@ from bluffnash.eval.metrics import (
     evaluate,
     ratio_estimate,
     situational,
+    to_jsonable,
 )
 from bluffnash.eval.report import render
-from bluffnash.eval.run import EvalConfig, run_eval
+from bluffnash.eval.run import EvalConfig, load_llm_run, run_eval
 from bluffnash.eval.strategies import (
     BOTS,
     AlwaysBluffBot,
@@ -350,3 +351,64 @@ def test_eval_config_rejects_unknown_bots_and_duplicate_names(tmp_path: Path) ->
         EvalConfig.model_validate(
             base | {"players": [{"name": "a", "kind": "cfr"}, {"name": "a", "kind": "cfr"}]}
         )
+
+
+def write_run(games: list[MatchGame], run_dir: Path) -> None:
+    """A run directory in the format ``scripts/run_llm_match.py`` writes."""
+    import json
+
+    run_dir.mkdir()
+    (run_dir / "summary.json").write_text(json.dumps({"settings": {"rules": SMALL.model_dump()}}))
+    with (run_dir / "games.jsonl").open("w") as gl, (run_dir / "decisions.jsonl").open("w") as dl:
+        for g in games:
+            gl.write(
+                json.dumps(
+                    {"deal": g.deal_index, "llm_seat": g.seat, "returns": list(g.result.returns)}
+                )
+                + "\n"
+            )
+            for row in g.rows:
+                dl.write(json.dumps({"deal": g.deal_index, **row}) + "\n")
+
+
+def test_a_recorded_run_scores_exactly_like_the_games_it_came_from(
+    cfr: PolicyPlayer, values: ValueTable, tmp_path: Path
+) -> None:
+    games = match(cfr, AlwaysBluffBot())
+    write_run(games, tmp_path / "run")
+    loaded = load_llm_run(tmp_path / "run", SMALL)
+    assert [(g.deal_index, g.seat, g.player_return) for g in loaded] == [
+        (g.deal_index, g.seat, g.player_return) for g in games
+    ]
+    assert to_jsonable(evaluate(loaded, values, seed=1, resamples=100)) == to_jsonable(
+        evaluate(games, values, seed=1, resamples=100)
+    )
+
+
+def test_a_recorded_run_with_other_rules_is_refused(cfr: PolicyPlayer, tmp_path: Path) -> None:
+    write_run(match(cfr, NeverCallBot())[:2], tmp_path / "run")
+    with pytest.raises(ValueError, match="different rules"):
+        load_llm_run(tmp_path / "run", get_config("mini6", max_turns=6))
+
+
+def test_run_eval_scores_a_recorded_run_without_exploitability(
+    tree: GameTree, cfr: PolicyPlayer, tmp_path: Path
+) -> None:
+    write_run(match(cfr, NeverCallBot()), tmp_path / "run")
+    cfr.table.save(tmp_path / "policy.npz")
+    tree.save(tmp_path / f"tree_mini6_cap{SMALL.max_turns}.npz")
+    config = EvalConfig.model_validate(
+        {
+            "name": "rec",
+            "game": {"config": "mini6", "max_turns": SMALL.max_turns},
+            "policy": tmp_path / "policy.npz",
+            "tree_cache": tmp_path,
+            "deals": 10,
+            "resamples": 100,
+            "players": [{"name": "llm", "kind": "llm_run", "run": tmp_path / "run"}],
+        }
+    )
+    result = run_eval(config, seed=0)
+    assert result["players"]["llm"]["exploitability"] is None
+    assert result["players"]["llm"]["counts"]["paired_deals"] == DEALS
+    assert "not measured" in render(result, "cmd")

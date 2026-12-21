@@ -1,0 +1,15 @@
+# Phase 6: Claude Haiku 5.5 against the CFR equilibrium, scored from its recorded match (no new API calls).
+# The match: uv run python scripts/run_llm_match.py --backend anthropic --model claude-haiku-5-5 \
+#                --deals 500 --budget 2 --name haiku55_mini6_cap8
+# The scoring: uv run python scripts/run_eval.py configs/eval_haiku55.yaml --seed 0
+name: haiku55_mini6_cap8
+game:
+  config: mini6
+  max_turns: 8
+policy: results/cfr/mini6_cap8/policy.npz
+deals: 500
+resamples: 1000
+players:
+  - {name: haiku-5.5, kind: llm_run, run: results/llm/haiku55_mini6_cap8}
+  - {name: cfr, kind: cfr}
+  - {name: never_call, kind: bot, bot: never_call}

@@ -15,13 +15,12 @@ use the same resamples, so differences between them get CIs too.
 
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
-from typing import Any
+from typing import Any, Protocol
 
 import numpy as np
 import numpy.typing as npt
 
 from bluffnash.engine.actions import action_from_dict
-from bluffnash.eval.match import MatchGame
 from bluffnash.solvers.tree import F64, I32, GameTree
 from bluffnash.solvers.values import best_response_action_values
 from bluffnash.spiel.minibluff import ActionCodec
@@ -175,7 +174,21 @@ def situational(
 # --- the report ----------------------------------------------------------------------------------
 
 
-def _paired(games: Sequence[MatchGame]) -> list[MatchGame]:
+class ScoredGame(Protocol):
+    """One game of the measured player against CFR: a played ``eval.match.MatchGame`` or a
+    game loaded from a recorded run (``eval.run.load_llm_run``)."""
+
+    @property
+    def deal_index(self) -> int: ...
+    @property
+    def seat(self) -> int: ...
+    @property
+    def rows(self) -> tuple[dict[str, Any], ...]: ...
+    @property
+    def player_return(self) -> float: ...
+
+
+def _paired(games: Sequence[ScoredGame]) -> list[ScoredGame]:
     seats: dict[int, set[int]] = {}
     for g in games:
         seats.setdefault(g.deal_index, set()).add(g.seat)
@@ -216,7 +229,7 @@ class _Rows:
     stakes: F64
 
     @classmethod
-    def of(cls, games: Sequence[MatchGame], values: ValueTable) -> "_Rows":
+    def of(cls, games: Sequence[ScoredGame], values: ValueTable) -> "_Rows":
         rows = [(g.deal_index, r) for g in games for r in g.rows if r.get("valid", True)]
         valued = [values.loss(r["infoset"], r["action"]) for _, r in rows]
 
@@ -268,7 +281,7 @@ def _precision(boot: _Bootstrap, rows: _Rows) -> dict[str, Estimate]:
     }
 
 
-def _game_estimates(games: Sequence[MatchGame], seed: int, resamples: int) -> dict[str, Any]:
+def _game_estimates(games: Sequence[ScoredGame], seed: int, resamples: int) -> dict[str, Any]:
     boot = _Bootstrap.over([g.deal_index for g in games], seed, resamples)
     returns = np.array([g.player_return for g in games])
     ones = np.ones(len(games))
@@ -284,7 +297,7 @@ def _game_estimates(games: Sequence[MatchGame], seed: int, resamples: int) -> di
 
 
 def evaluate(
-    games: Sequence[MatchGame],
+    games: Sequence[ScoredGame],
     values: ValueTable,
     *,
     seed: int,

@@ -1119,3 +1119,45 @@ exploitability of an LLM is priced separately from a dry run before it is run, a
 **Why these tools.** numpy only: the bootstrap is a (resamples × deals) count matrix times per-deal sums, and the
 regressions are weighted least squares, so no statsmodels or scikit-learn dependency. Configs are pydantic models
 (unknown keys and unknown bots are rejected), like the rules config. Figures move to Phase 8, with the report.
+
+## D36 — Scoring recorded LLM runs, and the first model: Haiku 5.5
+
+**What.** The evaluation suite (D35) now scores a match that was already played, with no new API calls. A player in
+an eval config can be `kind: llm_run` with `run:` pointing at a match directory. `load_llm_run` reads its
+`decisions.jsonl` and `games.jsonl` and rebuilds each game as a `RecordedGame`. The metrics take any game with a deal
+index, a seat, its decision rows and the player's return (a small `ScoredGame` protocol), so live and recorded games
+go through the same code. The match runner gained `--deals N`, which plays exactly N duplicate deals.
+
+**How it stays honest.**
+- The run's `summary.json` must record the same rules as the eval config, or loading fails: scoring a mini6 run
+  against another game's equilibrium would give confident nonsense.
+- A decision row with no matching game is an error, not a silent drop.
+- Exploitability is reported as **not measured** for a recorded run. It needs the player asked at information sets it
+  never visited, which means new calls; that is priced separately (D35).
+- A test plays a match with the scripted backend, writes it to disk, loads it back, and checks the recorded scores
+  equal the live ones.
+
+**The Haiku 5.5 run** (mini6, cap 8, 500 deals from both seats, seed 0; `configs/eval_haiku55.yaml`,
+`reports/eval_haiku55_mini6_cap8.md`). 1,000 games, 3,958 decisions, every answer valid on the first try. About $1.57
+in all ($0.01 dry run, then $1.56 for the match), against an estimate of $1.40.
+
+| | Haiku 5.5 | CFR | Never calls |
+|---|---|---|---|
+| Mean return vs CFR | −0.216 [−0.25, −0.18] | 0 | −0.61 |
+| Win rate | 39% | 50% | 20% |
+| Value lost per decision | 0.10 | 0 | 0.31 |
+| Bluffs when honesty was possible (CFR at the same spots) | 0% (20%) | | |
+| Calls a true claim (CFR) | 70% (58%) | | |
+| Calls a lie it can't disprove (CFR) | 79% (70%) | | |
+
+Haiku never lies and calls too often. It is far weaker as the second player (+0.17 as seat 0, −0.60 as seat 1). Its
+bluff "situational sense" slopes only mirror CFR's, since a player that never bluffs has no adjustments of its own.
+
+**An interruption, and why it cost nothing.** The Mac slept partway through (298 of 1,000 games), and the open API
+request never returned. The run was restarted with the same command and `--overwrite`: every earlier response came
+from the response cache for free, so the games replay identically and the run continued where it stopped. Two lessons:
+long runs go under `caffeinate -is` (and the lid stays open on battery), and the restarted run's `summary.json` counts
+only its own spend ($1.07), so the true total is the sum of both parts.
+
+**Why this way.** Scoring from disk separates paying for a run from analysing it: metrics can change and be rerun on
+the same games at no cost, and anyone can score the published run without an API key.

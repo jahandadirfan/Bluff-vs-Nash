@@ -60,6 +60,9 @@ def main() -> None:
     ap.add_argument("--max-tokens", type=int, default=16_000)
     ap.add_argument("--max-retries", type=int, default=2)
     ap.add_argument("--min-decisions", type=int, default=200)
+    ap.add_argument(
+        "--deals", type=int, help="play exactly this many deals (overrides --min-decisions)"
+    )
     ap.add_argument("--seed", type=int, default=0, help="deals use seed, move sampling seed+1")
     ap.add_argument("--budget", type=float, default=1.0, help="US dollars of new API calls")
     ap.add_argument("--name", help="run directory name (default: from backend and model)")
@@ -69,6 +72,8 @@ def main() -> None:
     load_env_file()  # ANTHROPIC_API_KEY may live in the gitignored .env
     if args.min_decisions < 1 or args.max_retries < 0 or args.budget < 0:
         ap.error("--min-decisions >= 1, --max-retries >= 0 and --budget >= 0 are required")
+    if args.deals is not None and not 1 <= args.deals <= MAX_DEALS:
+        ap.error(f"--deals must be between 1 and {MAX_DEALS}")
 
     config = get_config(args.config, max_turns=args.max_turns)
     table = PolicyTable.load(args.policy)
@@ -85,7 +90,7 @@ def main() -> None:
 
     games: list[MatchGame] = []
     stopped = "done"
-    deals = duplicate_deals(config, MAX_DEALS, seed=args.seed)
+    deals = duplicate_deals(config, args.deals or MAX_DEALS, seed=args.seed)
     with (run_dir / "decisions.jsonl").open("w") as dec, (run_dir / "games.jsonl").open("w") as gl:
         try:
             for game in play_match(deals, player, PolicyPlayer(table), seed=args.seed + 1):
@@ -94,7 +99,7 @@ def main() -> None:
                     dec.write(json.dumps({"deal": game.deal_index, **row}) + "\n")
                 gl.write(json.dumps(game_record(game)) + "\n")
                 decisions = sum(len(g.rows) for g in games)
-                if game.seat == 1 and decisions >= args.min_decisions:
+                if args.deals is None and game.seat == 1 and decisions >= args.min_decisions:
                     break  # stop only after both seats of a deal
         except BudgetExceededError as err:
             stopped = f"budget: {err}"

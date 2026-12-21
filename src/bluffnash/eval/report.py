@@ -33,7 +33,7 @@ def _headline(players: dict[str, Any]) -> list[str]:
                 name,
                 _ci(p["mean_return"], signed=True),
                 _ci(p["win_rate"], pct=True),
-                f"{ex['total']:.3f}",
+                f"{ex['total']:.3f}" if ex else "not measured",
                 _ci(p["ev_loss"]["all"]),
                 _ci(p["mistake_rate"], pct=True),
             ]
@@ -89,13 +89,13 @@ def _exploit_detail(players: dict[str, Any]) -> list[str]:
     rows = []
     for name, p in players.items():
         ex = p["exploitability"]
-        asked = ex["queried_infosets"]
+        asked = ex["queried_infosets"] if ex else None
         rows.append(
             [
                 name,
-                f"{ex['gain_vs_seat0']:+.3f}",
-                f"{ex['gain_vs_seat1']:+.3f}",
-                f"{asked[0]:,} / {asked[1]:,}" if asked else "full table",
+                f"{ex['gain_vs_seat0']:+.3f}" if ex else "—",
+                f"{ex['gain_vs_seat1']:+.3f}" if ex else "—",
+                f"{asked[0]:,} / {asked[1]:,}" if asked else ("full table" if ex else "—"),
                 f"{p['counts']['valued']:,} / {p['counts']['zero_stakes']:,}"
                 f" ({p['counts']['single_move']:,})",
             ]
