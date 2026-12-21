@@ -1,0 +1,17 @@
+# Claude Sonnet 5.5 against the CFR equilibrium, scored from its recorded match (no new API calls), with Haiku 5.5
+# on the same 150 deals (the first 150 of its 500) for a paired comparison (D38).
+# The match: uv run python scripts/run_llm_match.py --backend anthropic --model claude-sonnet-5-5 --effort medium \
+#                --deals 150 --budget 6 --name sonnet55_mini6_cap8
+# The scoring: uv run python scripts/run_eval.py configs/eval_sonnet55.yaml --seed 0
+name: sonnet55_mini6_cap8
+game:
+  config: mini6
+  max_turns: 8
+policy: results/cfr/mini6_cap8/policy.npz
+deals: 150
+resamples: 1000
+players:
+  - {name: sonnet-5.5, kind: llm_run, run: results/llm/sonnet55_mini6_cap8}
+  - {name: haiku-5.5, kind: llm_run, run: results/llm/haiku55_mini6_cap8}
+  - {name: cfr, kind: cfr}
+  - {name: never_call, kind: bot, bot: never_call}

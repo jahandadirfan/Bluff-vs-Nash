@@ -1292,3 +1292,52 @@ Grid search over a gradient method: one parameter per bucket, and the grid canno
 
 **Not done here.** Several seeds per opponent; live LLM opponents (the imitation stands in, at no cost); learning
 the opponent's lie habits faster.
+
+## D38 — The second model: Sonnet 5.5, compared with Haiku on the same deals
+
+**The budget decided the size.** About $8.43 of credits remained. Repricing Haiku's recorded token counts at
+Sonnet 5.5's rates (20× Haiku's) put a 500-deal match at $10–45, depending on how long Sonnet thinks. Output tokens are
+about 90% of the cost and can't be known without asking the model. So a 27-move dry run came first ($0.11): Sonnet
+wrote about 330 output tokens a move, against Haiku's 645 on the same games. That gave about $4.80 for 150 deals,
+run with `--budget 6` as a hard stop. Effort was set to `medium`, Haiku 5.5's default, so the two models think at the
+same setting (Sonnet 5.5's default is `high`).
+
+**The run** (`results/llm/sonnet55_mini6_cap8`, `configs/eval_sonnet55.yaml`, `reports/eval_sonnet55_mini6_cap8.md`).
+150 deals from both seats, 300 games, 1,190 decisions, $4.16 (plus $0.11 for the dry run). One answer was cut off at
+the 16k-token limit and replaced by a random legal move (invalid rate 0.08%); no refusals, no parse failures. About
+$4.16 of credits remain.
+
+**A loader fix, found by this comparison.** The eval config's `deals` was ignored for recorded runs: a run was scored
+on all its games. Scoring Haiku (500 deals) beside Sonnet (150) under `deals: 150` silently used all 500 of Haiku's,
+while the report said 150. `load_llm_run` now takes `deals` and keeps the first that many, refusing a run with fewer
+complete deals. This is sound because every run draws its deals from one seeded sequence (checked: all 300 Sonnet
+games have exactly the hands, dead cards and first player of Haiku's games with the same index). The test that had
+encoded the old behaviour (10 deals asked, 120 scored) now expects 10.
+
+**Results, same 150 deals** (95% intervals, bootstrap over deals):
+
+| | Sonnet 5.5 | Haiku 5.5 | CFR at the same spots |
+|---|---:|---:|---:|
+| Mean return vs CFR | −0.093 [−0.147, −0.047] | −0.227 [−0.300, −0.160] | 0 |
+| As seat 0 / seat 1 | +0.31 / −0.49 | +0.12 / −0.57 | |
+| Win rate | 45% | 38% | 50% |
+| Value lost per decision | 0.049 | 0.099 | 0 |
+| Mistakes (> 0.05 lost) | 6.2% | 11.7% | 0 |
+| Bluffs when honesty was possible | 1.5% | 0% | 16–22% |
+| Calls a true claim | 71% | 69% | 54–55% |
+| Calls a lie it can't disprove | 90% | 81% | 71–73% |
+
+- **Sonnet is better: +0.133 a game over Haiku [+0.070, +0.200]**, paired by deal. The CFR opponent's random draws
+  are seeded per game, so the two runs play identical games until a model chooses differently: 133 of 300 games are
+  identical move for move, 121 of 150 deals ended the same in both seats, and the whole difference comes from the
+  other 29.
+- **Same style, fewer errors.** Like Haiku, Sonnet almost never bluffs (6 bluffs in 396 chances) and calls too often.
+  It halves Haiku's value lost per decision; most of its gain is as the first player (+0.31 against +0.12).
+- **It does adjust to the pile, too much.** Its excess calling rises 11 points per extra card in the pile (Haiku's
+  barely moves): it recognises that big piles matter but over-corrects. As with Haiku, the bluff "situational" slopes
+  of a player that hardly bluffs mostly mirror CFR's own adjustments.
+- Neither model's exploitability is measured: that needs new calls at unvisited information sets (D35, D36).
+
+**What this says about the research question so far.** Both Claude models play MiniBluff as honest over-callers:
+they lose to the equilibrium by never bluffing and by calling too readily. The stronger model makes fewer and
+smaller mistakes but keeps the same shape. That shape is what the adaptive exploiter (D37) punishes.

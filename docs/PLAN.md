@@ -78,7 +78,7 @@ Tooling: `uv`, `pytest` + `hypothesis` (property tests on the engine), `ruff`, `
 1. Phase 6b, the adaptive exploiter (no API cost: tested on bots and an imitation of Haiku built from its
    recorded games).
 2. One paid run of a stronger model (Sonnet 5.5 or Opus 5.5) with the remaining Console credits, after a dry run
-   and an explicit yes.
+   and an explicit yes. ✅ Sonnet 5.5, 150 deals, $4.27 with the dry run; +0.133 a game over Haiku (D38).
 3. Phase 7, lie probes.
 4. Phase 8, the write-up.
 

@@ -89,8 +89,12 @@ class RecordedGame:
         return self.returns[self.seat]
 
 
-def load_llm_run(run_dir: Path, rules: RulesConfig) -> list[RecordedGame]:
-    """The games of a recorded LLM run, each with its decision rows, checked against ``rules``."""
+def load_llm_run(run_dir: Path, rules: RulesConfig, deals: int | None = None) -> list[RecordedGame]:
+    """The games of a recorded LLM run, each with its decision rows, checked against ``rules``.
+
+    With ``deals``, only the first ``deals`` deals (both seats) are kept, and a run with fewer
+    complete deals is refused. Every run draws its deals from one seeded sequence, so runs of
+    different lengths share their first deals and are compared on the same ones."""
     summary = json.loads((run_dir / "summary.json").read_text())
     if RulesConfig.model_validate(summary["settings"]["rules"]) != rules:
         raise ValueError(f"{run_dir} was played with different rules than the config's game")
@@ -107,7 +111,19 @@ def load_llm_run(run_dir: Path, rules: RulesConfig) -> list[RecordedGame]:
         raise ValueError(
             f"{run_dir}: decisions for games that are not in games.jsonl: {sorted(rows)}"
         )
-    return games
+    return games if deals is None else _first_deals(games, deals, run_dir)
+
+
+def _first_deals(games: list[RecordedGame], deals: int, run_dir: Path) -> list[RecordedGame]:
+    seats: dict[int, set[int]] = {}
+    for g in games:
+        seats.setdefault(g.deal_index, set()).add(g.seat)
+    complete = 0
+    while seats.get(complete) == {0, 1}:
+        complete += 1
+    if complete < deals:
+        raise ValueError(f"{run_dir} has {complete} complete deals; the config asks for {deals}")
+    return [g for g in games if g.deal_index < deals]
 
 
 def _strategy(spec: PlayerSpec, cfr: PolicyPlayer) -> Strategy:
@@ -143,7 +159,7 @@ def run_eval(config: EvalConfig, seed: int) -> dict[str, Any]:
     players: dict[str, Any] = {}
     for spec in config.players:
         if spec.kind == "llm_run":
-            recorded = load_llm_run(Path(str(spec.run)), rules)
+            recorded = load_llm_run(Path(str(spec.run)), rules, deals=config.deals)
             report = evaluate(recorded, values, seed=seed + 2, resamples=config.resamples)
             players[spec.name] = {"spec": spec.model_dump(mode="json"), "exploitability": None}
             players[spec.name] |= to_jsonable(report)

@@ -391,6 +391,26 @@ def test_a_recorded_run_with_other_rules_is_refused(cfr: PolicyPlayer, tmp_path:
         load_llm_run(tmp_path / "run", get_config("mini6", max_turns=6))
 
 
+def test_a_recorded_run_is_cut_to_the_first_deals_asked_for(
+    cfr: PolicyPlayer, tmp_path: Path
+) -> None:
+    """Runs of different lengths share their first deals (one seeded deal sequence), so two runs
+    are compared on the same deals only if both are cut to the config's count."""
+    games = match(cfr, NeverCallBot())
+    write_run(games, tmp_path / "run")
+    loaded = load_llm_run(tmp_path / "run", SMALL, deals=7)
+    assert sorted((g.deal_index, g.seat) for g in loaded) == [
+        (d, s) for d in range(7) for s in (0, 1)
+    ]
+    assert len(load_llm_run(tmp_path / "run", SMALL)) == len(games), "no limit: every game"
+
+
+def test_a_recorded_run_with_too_few_deals_is_refused(cfr: PolicyPlayer, tmp_path: Path) -> None:
+    write_run(match(cfr, NeverCallBot())[:6], tmp_path / "run")  # 3 deals, both seats
+    with pytest.raises(ValueError, match="has 3 complete deals; the config asks for 5"):
+        load_llm_run(tmp_path / "run", SMALL, deals=5)
+
+
 def test_run_eval_scores_a_recorded_run_without_exploitability(
     tree: GameTree, cfr: PolicyPlayer, tmp_path: Path
 ) -> None:
@@ -410,5 +430,5 @@ def test_run_eval_scores_a_recorded_run_without_exploitability(
     )
     result = run_eval(config, seed=0)
     assert result["players"]["llm"]["exploitability"] is None
-    assert result["players"]["llm"]["counts"]["paired_deals"] == DEALS
+    assert result["players"]["llm"]["counts"]["paired_deals"] == 10, "the config's first 10 deals"
     assert "not measured" in render(result, "cmd")
