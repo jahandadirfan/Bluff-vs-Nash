@@ -7,6 +7,8 @@ Newest entries at the bottom.
 
 ## D1 — Claude Code tooling: curated ECC install (Phase 0 prep)
 
+**Update (2026-12-20):** the Claude Code tooling (`.claude/` and `CLAUDE.md`) is now kept on the author's machine only. It was removed from the repository and from its history; this entry records how it was set up.
+
 **What:** A hand-picked subset of everything-claude-code (ECC) is copied into `.claude/`: agents, skills, commands
 and rules. See `.claude/ECC-MANIFEST.md`.
 
@@ -156,6 +158,8 @@ pull request.
 proof it runs elsewhere.
 
 ## D9 — Repo conventions: CLAUDE.md, .gitignore, results policy
+
+**Update (2026-12-20):** the Claude Code tooling (`.claude/` and `CLAUDE.md`) is now kept on the author's machine only. It was removed from the repository and from its history; this entry records how it was set up.
 
 - **CLAUDE.md** is read by Claude Code at the start of every session. It holds the commands and the invariants that
   must never break: one rule engine, reproducible from config + seed, no hidden-information leaks, ground-truth labels

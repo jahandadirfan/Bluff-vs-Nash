@@ -76,7 +76,7 @@ Tooling: `uv`, `pytest` + `hypothesis` (property tests on the engine), `ruff`, `
 
 ### Phase 0 — Scaffold (½ day)
 - `git init`, `uv init` with Python 3.12, ruff/mypy/pytest config, CI (GitHub Actions: lint + tests).
-- Project `CLAUDE.md` pointing at this plan and the ECC rules in `.claude/`.
+- Project `CLAUDE.md` pointing at this plan and the ECC rules in `.claude/`. (kept locally, not in the repository; see D1).
 - **Done when:** `uv run pytest` passes on an empty test, CI green.
 
 ### Phase 1 — Rule engine (2–3 days)
@@ -270,6 +270,7 @@ risk be measured exactly.
   every game, and the switching-opponent test is part of A4's done-check.
 
 ## Using the ECC tooling here
+The tooling lives in a local `.claude/` folder that is not part of the repository (see D1).
 - `/ecc-plan` per phase before coding; `tdd-guide` agent + `tdd-workflow` skill for the engine.
 - `python-reviewer` / `/python-review` after each phase; `silent-failure-hunter` on harness retry/parse code.
 - `mle-reviewer` + `mle-workflow` for eval and probe pipelines; `eval-harness` for the eval suite design.

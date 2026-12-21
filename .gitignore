@@ -30,8 +30,6 @@ activations/
 .env.*
 
 # Claude Code: per-user settings and ECC install state
-.claude/settings.local.json
-.claude/ecc/
 
 # OS
 .DS_Store
@@ -39,3 +37,7 @@ activations/
 # Web app
 web/node_modules/
 web/dist/
+
+# Claude Code tooling: kept on this machine only
+.claude/
+CLAUDE.md
