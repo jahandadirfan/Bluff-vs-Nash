@@ -57,12 +57,20 @@ class CFRPlus:
     # -- internals --
 
     def _update_regrets(self, p: int, opp_reach: F64, values: F64) -> None:
+        self._apply_regrets(p, self._counterfactual_values(p, opp_reach, values))
+
+    def _counterfactual_values(self, p: int, opp_reach: F64, values: F64) -> F64:
+        """Per pair of player p: sum over its histories of opponent reach x chance x p's value."""
         t = self.tree
         edges = self._edges_of[p]
         parents = t.parent[edges]
         sign = 1.0 if p == 0 else -1.0
         weights = opp_reach[parents] * t.chance[parents] * sign * values[edges]
-        cfv = np.bincount(t.pair[edges], weights, minlength=t.num_pairs)
+        cfv: F64 = np.bincount(t.pair[edges], weights, minlength=t.num_pairs)
+        return cfv
+
+    def _apply_regrets(self, p: int, cfv: F64) -> None:
+        t = self.tree
         expected = np.bincount(t.pair_infoset, self.sigma * cfv, minlength=t.num_infosets)
         instant = cfv - expected[t.pair_infoset]
         mine = self._pairs_of[p]

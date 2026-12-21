@@ -1161,3 +1161,134 @@ only its own spend ($1.07), so the true total is the sum of both parts.
 
 **Why this way.** Scoring from disk separates paying for a run from analysing it: metrics can change and be rerun on
 the same games at no cost, and anyone can score the published run without an API key.
+
+## D37 — The adaptive exploiter: restricted Nash responses to a learned opponent model
+
+**What.** Phase 6b. `bluffnash.adaptive` holds a player that starts as CFR, learns how its opponent deviates from
+the equilibrium, and leans on that, with a cap on how much it can be punished for being wrong. It is checked on a
+test bench of bots and an imitation of Haiku 5.5. No API calls.
+
+**The loop.** Play a game, record what the exploiter could see, and every `replan_every` games (50):
+1. refit the opponent model (below);
+2. for each seat, solve a **restricted Nash response** (RNR) against it;
+3. check the result's exploitability exactly, and back off if it is too risky.
+
+**Restricted Nash response** (Johanson, Zinkevich and Bowling, 2007; `adaptive/rnr.py`). CFR+ on a game where, at
+the start, chance picks the opponent: with probability `weight` the fixed model, otherwise a free opponent that
+learns. The exploiter must play one strategy for both, so `weight = 0` gives the equilibrium and `weight = 1` the
+pure best reply to the model. In between it trades: the most it can gain from the model for a given worst case. A
+best reply alone would be fragile (it can lose badly if the model is a little wrong); the RNR curve is the reason to
+use this method. It is a subclass of the array CFR+ solver: `_update_regrets` was split into
+`_counterfactual_values` and `_apply_regrets` so the exploiter's counterfactual values can be the weighted mix of the
+two opponents, and nothing else changed. Solves are warm-started (regrets kept, average reset): 300 iterations the
+first time, 60 after. On the full mini6 cap-8 tree that is about 0.1 s an iteration.
+
+**How much to trust the model.** `weight = max_weight · n / (n + half_confidence)` per seat, with n the decayed
+number of observations about the opponent in that seat (0.8 and 100 here). A new opponent meets CFR.
+
+**The guard.** After each solve, the exploiter's exploitability in that seat (how much a perfect opponent would gain
+over the equilibrium value, computed exactly with a best response) must be at most `max_exploitability` (0.05 a
+game). If not, the weight halves and it re-solves, up to three times; then that seat plays CFR, and the plan records
+the fallback.
+
+**The opponent model** (`adaptive/model.py`). The game has about 120k information sets per seat, and a session sees
+a few thousand decisions, so the model cannot be a full strategy learned from counts. It is the equilibrium
+**plus a habit**, with seven numbers per opponent seat:
+- *lies*, 4 buckets: pile empty or not × the liar holds ≤2 cards or more;
+- *calls*, 3 buckets: 1, 2 or 3+ cards in the pile.
+
+With offset d and u = tanh(d), at every information set in a bucket the opponent plays like the equilibrium,
+except that a share |u| of the time it follows a fixed habit: always lie (call) when u > 0, never when u < 0. Forced
+lies stay forced, and inside "lie" and "honest" the equilibrium's choice of cards is kept. All offsets 0 is CFR.
+
+**What it learns from.** Only what the exploiter saw. The opponent's calls are always visible. Whether a claim was a
+lie is visible only when the exploiter called it (the cards are turned over); declined claims teach nothing.
+
+**How it is fitted: likelihood at the exploiter's own information sets.** The exploiter calls more where it
+suspects a lie, so the claims it sees turned over are lie-heavy (about 80% lies in one test).
+But it decides with its own information only, so *given its information set*, calling and the claim's truth are
+independent. Each observation is therefore scored by the probability of its outcome given the information set the
+exploiter was in, computed exactly on the tree: every hidden deal consistent with what it saw, weighted by chance and
+by the opponent's reach under the current model. Each bucket's offset maximises the decayed log-likelihood plus a
+normal prior on the offset (sd 0.5), by a grid search refined once. Old observations decay by 0.99 a game (half
+weight after about 70 games), so a player who changes style is followed.
+
+**Two designs that failed review, and why.**
+1. *Reweighting by one over the call probability, with a cap.* The first model counted revealed lies weighted by
+   1 / P(exploiter calls). Unbiased in theory, but the weights reach the hundreds, and capping them at 10 (needed for
+   stability) brought the bias back: against CFR itself it learned a lie rate of 43% where the truth was 31%. An
+   exploiter that "sees" lies that are not there over-calls and loses. The review caught this before the bench
+   results were used; that run was discarded.
+2. *Shifting log-odds.* The second fit tilted each information set's log-odds by the offset. Where CFR never calls
+   (probability ~0), no finite shift makes it call, so an always-caller was learned as calling 78–84%, not 100%. The
+   habit mixture moves every information set toward 0 or 1 by the same share, so it can represent both bots and CFR.
+
+**Tests that hold the model to this** (`tests/test_adaptive_model.py`): what the exploiter may see; record and tree
+buckets agree; no evidence gives exactly CFR; data from CFR gives back CFR's rates; an exploiter that calls almost
+only suspected lies still learns CFR's true lie rates; an always-caller is learned as one; an honest player is
+learned as lying less; old observations fade and are dropped.
+
+**The Haiku imitation** (`adaptive/clone.py`). To test against something LLM-like without paying for live calls, the
+Haiku 5.5 run (D36) becomes a full strategy: at each information set, the counts of its moves plus a prior from
+coarser cells (call rate by certain-lie, pile and hand sizes, backing off to fewer features when a cell has fewer than
+5 decisions; lie rate the same way). Decisions marked invalid are skipped. Against CFR the imitation loses 0.239 a
+game, inside Haiku's measured −0.216 [−0.252, −0.180]; as seat 1 it matches exactly (−0.604).
+
+**The bench** (`adaptive/bench.py`, `adaptive/run.py`, `configs/adaptive.yaml`). Each opponent plays 500 duplicate
+deals from both seats against the exploiter, and separately against CFR on the same deals with the same per-game
+random seeds, so the difference is the gain from adapting. At each replan the exact expected values (on the tree)
+are recorded, so learning curves are not swamped by luck. The exploiter counts as "ahead" from the first checkpoint
+after which its exact advantage stays above 0.01 for at least three checkpoints. One opponent switches style halfway
+(the Haiku imitation, then always-bluff) to test forgetting. Intervals are bootstrap 95% over deals; each opponent gets
+one learning session, so they cover the luck of the cards but not how a different session might have learned.
+
+**Results** (`configs/adaptive.yaml`, seed 0, `reports/adaptive_mini6_cap8.md`; about 40 minutes on the laptop).
+Gain over CFR is a game's return for the exploiter minus CFR's on the same deals, over all 1,000 games, learning
+included; "at the end" is exact, from the final strategy on the tree.
+
+| Opponent | CFR's return | Gain over CFR | Expected gain at the end | Ahead after |
+|---|---:|---:|---:|---:|
+| CFR | 0 | 0.000 | 0.000 | never (nothing to gain) |
+| never calls | +0.63 | +0.078 [+0.054, +0.102] | +0.107 | 50 games |
+| always calls | +0.51 | +0.326 [+0.289, +0.362] | +0.342 | 50 games |
+| always bluffs | +0.90 | +0.018 [+0.008, +0.030] | +0.018 | 50 games |
+| Haiku 5.5 imitation | +0.22 | +0.205 [+0.167, +0.244] | +0.189 | 50 games |
+| Haiku imitation, then always bluffs (switch at game 500) | +0.57 | +0.089 [+0.062, +0.118] | +0.018 | 50 games, and 50 after the switch |
+
+- Against the Haiku imitation the exploiter nearly doubles CFR's winnings (+0.22 → +0.43 a game, win rate 60% →
+  71%). It adapts to Haiku's over-calling.
+- After the switch the exact gain dropped to −0.002 for one replan, then recovered to always-bluff's +0.018 within 50
+  games: the decay works.
+- Against CFR it gains and loses nothing, as it should.
+
+**Finding: the exploitation was free.** The guard never fired, and the exploitability at every checkpoint was
+4.6e-7, the CFR policy's own approximation error. This is not a broken measurement:
+- the bots themselves measure as very exploitable (always-call: 1.11 as seat 0, 0.60 as seat 1);
+- a pure best reply (weight 1) to never-call or always-bluff is exploitable by 0.27–0.53, and never-call as seat 1
+  at weight 0.5 by 0.18.
+
+What happened is that MiniBluff has a large set of equilibria. CFR returns one of them; others punish these
+opponents' mistakes while giving up nothing against a perfect player. Against always-call, seat 1 goes from +0.10 to
++0.78 a game without leaving the set. Trust settled near 0.5 (with decay 0.99 the evidence levels off, here at about 170 observations),
+and the learned models are milder than the bots, so every response stayed inside it. The guard is still needed
+for opponents that are modelled more extremely or trusted more.
+
+**What the model got right and wrong** (the report shows learned, true and equilibrium rates side by side):
+- Call habits: right direction for every opponent (always-call learned at 94–97%, the Haiku imitation's
+  over-calling seen in five of six buckets). Sizes are squeezed: never-call calls certain lies only (13–34% under
+  equilibrium reach), and one share per bucket shows that as 5–17% everywhere.
+- Lie habits: slower and noisier, since a lie is seen only when the exploiter calls and the decay keeps about 100
+  games. Some buckets barely move from the equilibrium (never-call's "empty pile, 3+ cards": true 75%, learned
+  31%). For the Haiku imitation in seat 1, the model says it lies more than CFR when it lies less (73% against a true
+  58%, CFR 68%). The gain against Haiku came from its calls, not its lies.
+- Each opponent has one learning session, so the intervals cover the cards, not how another session might have
+  learned.
+
+**Why these tools.** RNR over a plain best reply: a best reply to an imperfect model can be heavily exploitable (0.27–0.53
+here); RNR gives a controlled trade. Exact tree computations over Monte Carlo for checkpoints and exploitability: the
+tree has 801k nodes and a best response is one pass over it, so there is no reason to sample. A seven-number
+model over per-information-set counts: a session sees a few thousand decisions spread over 245k information sets.
+Grid search over a gradient method: one parameter per bucket, and the grid cannot miss a second peak.
+
+**Not done here.** Several seeds per opponent; live LLM opponents (the imitation stands in, at no cost); learning
+the opponent's lie habits faster.

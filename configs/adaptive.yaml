@@ -1,0 +1,26 @@
+# Phase 6b: the adaptive exploiter against the test bench (D37). No API calls.
+name: mini6_cap8
+game: {config: mini6, max_turns: 8}
+policy: results/cfr/mini6_cap8/policy.npz
+deals: 500            # 1,000 games per opponent
+replan_every: 50
+resamples: 1000
+settings:
+  prior_scale: 0.5        # prior sd of each offset (one sd: a 46% habit share)
+  decay: 0.99             # evidence halves in about 70 games
+  max_weight: 0.8
+  half_confidence: 100    # trust is half of max_weight after 100 decayed observations
+  max_exploitability: 0.05
+  first_iterations: 300
+  warm_iterations: 60
+opponents:
+  - {name: cfr, kind: cfr}
+  - {name: never_call, kind: bot, bot: never_call}
+  - {name: always_call, kind: bot, bot: always_call}
+  - {name: always_bluff, kind: bot, bot: always_bluff}
+  - {name: haiku-5.5 imitation, kind: llm_clone, run: results/llm/haiku55_mini6_cap8}
+  - name: haiku-5.5 imitation, then always_bluff
+    kind: llm_clone
+    run: results/llm/haiku55_mini6_cap8
+    then: {kind: bot, bot: always_bluff}
+    switch_at: 500

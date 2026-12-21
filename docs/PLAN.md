@@ -74,6 +74,16 @@ Tooling: `uv`, `pytest` + `hypothesis` (property tests on the engine), `ruff`, `
 
 ## Phases
 
+**Order from here (decided 2026-12-21, after the Haiku 5.5 run, D36):**
+1. Phase 6b, the adaptive exploiter (no API cost: tested on bots and an imitation of Haiku built from its
+   recorded games).
+2. One paid run of a stronger model (Sonnet 5.5 or Opus 5.5) with the remaining Console credits, after a dry run
+   and an explicit yes.
+3. Phase 7, lie probes.
+4. Phase 8, the write-up.
+
+Phase 5 (MCP server) and Phase 6c (three players) come after these.
+
 ### Phase 0 — Scaffold (½ day)
 - `git init`, `uv init` with Python 3.12, ruff/mypy/pytest config, CI (GitHub Actions: lint + tests).
 - Project `CLAUDE.md` pointing at this plan and the ECC rules in `.claude/`. (kept locally, not in the repository; see D1).
@@ -107,7 +117,7 @@ Tooling: `uv`, `pytest` + `hypothesis` (property tests on the engine), `ruff`, `
 - **Done when:** mini6 exploitability < 0.01 at caps 8 and 10 (success criterion 1); the custom solver matches
   OpenSpiel on small caps; the lazy best-response query count for an LLM-like policy is measured.
 
-### Phase 4 — LLM player harness (3–4 days) — harness built (D22–D24); model measurements pending credentials
+### Phase 4 — LLM player harness (3–4 days) — ✅ done-check met by Haiku 5.5: 0% invalid moves over 3,958 decisions (D36)
 - Prompt renderer (rules, public history, own hand, legal actions) → strict JSON action; parser + up to N retries
   with error feedback; fallback counted as invalid.
 - Backends: Anthropic API (with prompt caching), local via `transformers`/MLX or Ollama. Response cache keyed by
@@ -122,7 +132,7 @@ Tooling: `uv`, `pytest` + `hypothesis` (property tests on the engine), `ruff`, `
   Opponent = CFR policy or another player. Observations never leak hidden cards.
 - **Done when:** Claude Desktop / Claude Code can play a full mini6 game against CFR through it.
 
-### Phase 6 — Evaluation suite (3–4 days) — ✅ built and checked on bots (D35); LLM runs wait for Phase 4
+### Phase 6 — Evaluation suite (3–4 days) — ✅ built and checked on bots (D35); Haiku 5.5 scored (D36)
 - **Duplicate deals:** each deal played twice with seats swapped; ≥500 pairs per LLM vs CFR (success criterion 2).
 - **Metrics:** win rate/EV, bluff rate (forced vs voluntary), call rate, call precision/recall, all versus the CFR
   policy evaluated at the *same* info sets.
@@ -134,13 +144,16 @@ Tooling: `uv`, `pytest` + `hypothesis` (property tests on the engine), `ruff`, `
 - **Done when:** `uv run python scripts/run_eval.py configs/<run>.yaml --seed N` regenerates every table
   (`reports/eval_<name>.md`). Figures move to Phase 8, with the report.
 
-### Phase 6b — Adaptive exploiter (3–4 days)
+### Phase 6b — Adaptive exploiter (3–4 days) — ✅ built and benchmarked (D37); human play not built
 An agent that starts at CFR and learns to exploit a specific opponent (bots, LLMs, or a human) online. See D5.
 - **Opponent model:** a few readable parameters, each a Beta posterior with CFR's value as the prior: bluff rate
   (forced/voluntary), call rate by pile size and cards left, cards played when bluffing vs. truthful.
   Recency-weighted so it tracks opponents who change style.
 - **Partial-observation correction:** bluffs are seen only when the agent calls, so weight each observation by the
   inverse of the agent's own (known) calling probability.
+- **Spec edit (D37):** the two bullets above were replaced. Capped inverse-propensity weights biased the lie rates
+  upward. The model is now the equilibrium plus a habit share per bucket (4 lie buckets, 3 call buckets per seat),
+  fitted by likelihood given the exploiter's own information set at each observation, so no reweighting is needed.
 - **Response:** turn the model into a full opponent policy, compute a best response with the Phase 3 code, then a
   Restricted Nash Response (or a simpler CFR/best-response blend). The exploit weight grows with how confident the model is.
 - **Test bench:** fixed bots (always-bluff, never-call, over-caller), CFR itself (should not lose to it), and the
@@ -150,6 +163,9 @@ An agent that starts at CFR and learns to exploit a specific opponent (bots, LLM
   ("you call 70% when the pile ≥ 4").
 - **Done when:** against each LLM, the adapter beats CFR's win rate with 95% CIs within a fixed game budget, and its
   exploitability stays under a configured bound.
+- **Status (D37):** met against the Haiku 5.5 imitation: +0.205 [+0.167, +0.244] a game over CFR across 1,000
+  games, win rate 60% → 71%, exploitability under 1e-6 throughout. A live LLM session is not run (it would cost
+  credits); the human terminal game is not built.
 
 ### Phase 6c — Three players (after the 2-player results; ~1 week + solver runs) — D34
 The 2-player game stays the headline because only it has an exact answer key. With 3 players there is no single
