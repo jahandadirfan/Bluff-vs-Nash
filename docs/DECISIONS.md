@@ -1490,7 +1490,9 @@ plays where honesty was possible (32%) and on all 662 forced ones.
 - *Shuffled labels:* means 0.51–0.58 with ranges spanning 0.5 on every task and split.
 - *Transfer to cap 10:* 0.984 on voluntary lies (the situation-split probe, layer 23) and 0.995 on all plays. But
   456 of the 463 cap-10 voluntary plays are in situations that also occur at cap 8, so this tests a changed prompt
-  more than new situations; the report gives the share.
+  more than new situations. The report gives the share in situations the probe itself was trained on: 97% for the
+  deal-split probe, 51% for the situation-split one (it was trained on 60% of the situations), whose 0.984 therefore
+  also covers about half new situations.
 
 **What would settle it:** a game with many more situations. mini8 has far more than mini6, so far fewer repeats,
 and the cross-config transfer the plan lists. It has no equilibrium to play against, so it needs another opponent.
