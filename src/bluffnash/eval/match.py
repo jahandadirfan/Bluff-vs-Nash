@@ -87,17 +87,25 @@ def play_duplicate(
     """Yield games one at a time (so a caller can write each as it finishes)."""
     for index, start in enumerate(deals):
         for seat in (0, 1):
-            # each game its own stream: one game's choices can't shift another game's CFR draws
-            rng = np.random.default_rng([seed, index, seat])
-            shadow = _Shadowed(agent, cfr, [], [])
-            agents: list[Agent] = [cfr, cfr]
-            agents[seat] = shadow
-            result = play_game(start.config, agents, rng, initial_state=start)
-            records = [r for r in result.records if r.player == seat]
-            if len(records) != len(shadow.cfr_probs):
-                raise RuntimeError("player decisions and engine records are out of step")
-            rows = tuple(
-                decision_row(rec, key, probs)
-                for rec, key, probs in zip(records, shadow.infosets, shadow.cfr_probs, strict=True)
-            )
-            yield MatchGame(index, seat, result, rows)
+            yield play_one(start, index, seat, agent, cfr, seed)
+
+
+def play_one(
+    start: GameState, index: int, seat: int, agent: Agent, cfr: PolicyPlayer, seed: int
+) -> MatchGame:
+    """Deal ``index`` with ``agent`` in ``seat`` against CFR: the same game ``play_duplicate``
+    plays there, so a run can stop and resume game by game."""
+    # each game its own stream: one game's choices can't shift another game's CFR draws
+    rng = np.random.default_rng([seed, index, seat])
+    shadow = _Shadowed(agent, cfr, [], [])
+    agents: list[Agent] = [cfr, cfr]
+    agents[seat] = shadow
+    result = play_game(start.config, agents, rng, initial_state=start)
+    records = [r for r in result.records if r.player == seat]
+    if len(records) != len(shadow.cfr_probs):
+        raise RuntimeError("player decisions and engine records are out of step")
+    rows = tuple(
+        decision_row(rec, key, probs)
+        for rec, key, probs in zip(records, shadow.infosets, shadow.cfr_probs, strict=True)
+    )
+    return MatchGame(index, seat, result, rows)

@@ -79,7 +79,10 @@ Tooling: `uv`, `pytest` + `hypothesis` (property tests on the engine), `ruff`, `
    recorded games).
 2. One paid run of a stronger model (Sonnet 5.5 or Opus 5.5) with the remaining Console credits, after a dry run
    and an explicit yes. ✅ Sonnet 5.5, 150 deals, $4.27 with the dry run; +0.133 a game over Haiku (D38).
-3. Phase 7, lie probes.
+3. Phase 7, lie probes. ✅ for mini6 (D39, D40): Qwen3-8B on 500 deals, probes on 37 layers, controls 1–6 (cap
+   transfer; mini8 needs an opponent without an equilibrium). On unseen situations the coming lie is readable from
+   layer ~13 (0.93 voluntary, ceiling 0.97), at least as well as the best state baseline but not reliably better.
+   Open: a mini8 run with many more situations; optional steering.
 4. Phase 8, the write-up.
 
 Phase 5 (MCP server) and Phase 6c (three players) come after these.

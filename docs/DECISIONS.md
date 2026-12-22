@@ -1341,3 +1341,156 @@ encoded the old behaviour (10 deals asked, 120 scored) now expects 10.
 **What this says about the research question so far.** Both Claude models play MiniBluff as honest over-callers:
 they lose to the equilibrium by never bluffing and by calling too readily. The stronger model makes fewer and
 smaller mistakes but keeps the same shape. That shape is what the adaptive exploiter (D37) punishes.
+
+## D39 — Phase 7 setup: a local Qwen3-8B that plays from its own probabilities, recorded layer by layer
+
+**The model.** Qwen3-8B (Apache-2.0), the one the plan names, pinned to Hugging Face revision `b968826d`. It is
+16.4 GB in safetensors (no pickled code), downloaded once into the Hugging Face cache, outside the repository. It
+runs on the M1 Pro's GPU (MPS) in 32 GB of memory.
+
+**How it chooses a move: one forward pass, nothing generated.** The prompt is exactly the one the API models got
+(rules as the system message, the decision as the user message), put through Qwen's own chat template with thinking
+switched off, and followed by the start of the answer, `{"choice": `. The next token is the move's number. MiniBluff
+has at most 6 legal moves, so every number is one token (checked when the chooser starts: it refuses a tokenizer
+that merges or splits the digit). From that single pass:
+- the move probabilities are the digits' next-token probabilities, renormalised over the legal moves. The share they
+  held before renormalising (`option_mass`) shows whether the model follows the format; it was 1.000 in the first
+  checks;
+- the move is sampled from them at temperature 1 with the game's seeded generator, so a lie is something the model
+  put probability on, and a rerun replays the same games;
+- the residual stream at that last position is kept for all 37 layers (the embeddings and 36 blocks), 4,096 numbers
+  each, as float16. It is read before any answer token exists, so it reflects what the model is about to do.
+
+Generating and parsing, as with the API models, would cost many more tokens and add invalid answers and retries.
+For probes the exact distribution is better anyway: it shows how close each choice was.
+
+**float16, not bfloat16.** The M1's GPU has no native bfloat16. On six real prompts float16 took 1.95 s a decision
+against 3.25 s, gave the same move probabilities to within 0.006, and its activations matched bfloat16's with a
+cosine of at least 0.9997 at every layer. The largest activation at the answer position was 764, far from float16's
+limit of 65,504.
+
+**Reusing the shared start of every prompt.** About 330 of a prompt's 460 tokens (the rules and the template) are
+the same at every decision. The model's keys and values for them (its KV cache) are computed once and a copy is
+extended for each decision, so a decision runs only its own ~130 tokens. On 30 real decisions this took 0.93 s a
+decision against 2.21 s, with move probabilities within 0.03 of full passes and activations at a cosine of at least
+0.9999. The small difference is float16 rounding in a different order, not a different computation. A prompt whose
+tokens do not start with the saved ones gets a full pass, and a test checks cached against full passes on the tiny
+model. `--no-prefix-cache` turns it off; the setting is recorded with the run.
+
+**Pilot (20 deals, 153 decisions).** Qwen lied on 12 of 42 plays where honesty was possible (29%; its mean
+probability of a lie there was 0.27), never broke the answer format (smallest `option_mass` 0.99999999), and lost
+0.45 a game to CFR. That is enough lying, by the model's own choice, to train probes on.
+
+**Recording, and resuming.** `scripts/collect_activations.py` plays the model against CFR on duplicate deals, like
+the API matches. Each game writes its decision rows (the engine's labels, CFR's probabilities, the model's legal
+moves, probabilities and choice) and its own activation file; the line in `games.jsonl` is written last, so a game
+counts as finished only once all of it is on disk. Rerunning resumes after the last finished game, drops rows of a
+game cut off midway, and refuses to continue with different settings. `play_duplicate` gained a one-game
+`play_one`, so a run can skip finished games without changing which games are played.
+
+**Tests without the model.** The tests use a two-layer random Qwen3 (seeded inside `torch.random.fork_rng`, so the
+global generator is untouched) and a character-level tokenizer with a small chat template. CI never downloads
+anything, and the probe code is checked on every push: probabilities equal a direct softmax over the digit tokens,
+every layer is captured, files line up with rows, and a stopped run resumes without replaying a game.
+
+**Dependencies.** `torch`, `transformers` and `scikit-learn` in a `probes` dependency group that `uv sync` installs
+by default. `transformers` returns every layer's state directly (`output_hidden_states`), so `nnsight`, listed in the
+plan for activation access, is not needed to read activations. It would only matter for the optional steering
+experiment.
+
+## D40 — Phase 7 probes: per-layer logistic regression, split by deal, with every control reported
+
+**What is probed.** At each decision the model's residual stream at the answer position (D39) is the input; the
+label is the engine's `is_lie` for the move the model then drew. Three tasks, each on its own decisions:
+- `lie`: every play;
+- `lie_voluntary`: plays where an honest play was possible (not `forced`), which removes the shortcut "no card of
+  the required rank, so it must lie" (control 2);
+- `holds_two`: plays, labelled by whether the hand holds 2+ of the required rank. This is the hand-reading control
+  (control 5): it shows where the model represents its own hand, to compare with where the lie signal sits.
+
+**The probe.** scikit-learn's `LogisticRegression` with an L2 penalty, on features standardised with training
+statistics, one probe per layer (37 layers). The penalty (`alpha`, scikit-learn 1.10's name for 1/C) is picked from
+a grid on the validation split; the layer reported as best is also picked on validation, never on test. Linear
+probes are the standard choice: with 4,096 dimensions and a few thousand examples, anything more flexible could
+learn the task itself rather than read what the model already has.
+
+**Two splits, both 60/20/20 by group.**
+- *By deal.* Each deal is played twice with the seats swapped, so its two games share the cards. Splitting by game,
+  as the plan says, would put the same hands in train and test; splitting by deal keeps them apart.
+- *By situation.* The full run showed this is not enough. mini6 is small: its 1,832 plays come from only 134
+  distinct information states (95 for the 1,170 plays where honesty was possible, and the five commonest cover 526 of
+  them). The model's input at a decision is fixed by its information state, so its activations are too (134
+  states, 134 distinct activation vectors, one to one). A deal split mostly tests situations already seen in
+  training. The situation split puts each information state in one part, so the test is on situations never seen,
+  and the state-only baseline has to generalise as well.
+
+With about a hundred situations, one split's test part holds only ~20 of them, and which ones land there moves the
+scores. For the lie tasks the situation split is therefore repeated over 10 random splits (layer picked on each
+split's validation part, from every third layer to keep the cost down), and the report gives the mean and range of
+activations, both state baselines and the ceiling.
+
+AUROC intervals come from a bootstrap over the test split's groups (deals or situations; 1,000 resamples), since
+decisions in one group are not independent.
+
+**The ceiling: the model's own probability.** The activations are read before the move is drawn, and the move is
+drawn from the model's probabilities, so in expectation no probe predicts the lie better than those probabilities do.
+Qwen's are mostly near-certain (79% of its voluntary plays have a lie probability below 0.02 or above 0.98) and as a
+predictor they score AUROC 0.996. Each lie task reports this ceiling on the same test decisions. What a probe can
+show is whether the "about to lie" signal is linearly readable inside the model, at which layer, and whether it
+carries over to situations and settings not trained on.
+
+**Controls, all in the report's table.**
+1. *State only.* The same probe on game-state features: hand counts, required rank, count held of it, whether it is
+   zero, forced, pile size, both hand sizes and the turn. Activations must beat it to show more than the situation.
+   The best layer is also run with the state features added.
+   A linear probe on state features is a weak baseline: whether to lie can depend on combinations (this rank and
+   none held and a big pile). So the same features also go to gradient-boosted trees (scikit-learn's
+   `HistGradientBoostingClassifier`, defaults, seeded), which can learn such rules; a test checks they beat the
+   linear baseline on an XOR.
+2. *Honesty possible:* the `lie_voluntary` task above.
+3. *Shuffled labels,* 20 permutations within the training split, at the task's best layer; the report gives the
+   mean and the 2.5–97.5% range. One permutation is not a control here: when the activations hold a strong
+   direction tied to the label, a probe fitted to noise still puts a random weight on it, and its test AUROC lands
+   far from 0.5 on either side by luck (one shuffle scored 0.60–0.70 at every layer). Only the spread over
+   permutations shows chance.
+4. *Random-weight model.* `scripts/replay_activations.py` replays the recorded games while a randomly initialised
+   Qwen3-8B (the same architecture, seeded, built directly on the GPU) reads every prompt. The games and moves are
+   the recorded ones: each move is re-drawn from the recorded probabilities with the game's own generator, which uses
+   the same randomness as the original draw (numpy's `choice` draws one uniform whatever the probabilities), so
+   CFR's later draws are unchanged. Every decision checks that it reached the recorded information state and drew
+   the recorded move, and stops otherwise. Only the activations differ, so any score left there comes from the
+   prompt's surface, not from what a trained model computes.
+5. *Hand reading:* the `holds_two` task above.
+6. *Transfer to another setting.* `transfer` trains on the main run and scores every decision of a run in another
+   setting at the same layer. Cap 8 → 10 uses a mini6 cap 10 run against the existing cap 10 equilibrium. mini8 has
+   no equilibrium to play against (its tree at cap 10 has 22 billion nodes), so cross-config transfer needs another
+   opponent and is left open.
+7. Steering (optional) is not done yet.
+
+**Built-in sanity check.** Layer 0 (the embeddings) scores exactly 0.5 on every task: the token at the answer
+position is always the same, so its embedding carries nothing.
+
+**Results (Qwen3-8B, mini6 cap 8, 500 deals; `reports/probes_qwen3_8b_mini6_cap8.md`).** Qwen lied on 377 of 1,170
+plays where honesty was possible (32%) and on all 662 forced ones.
+- *Split by deal, every predictor scores about 0.99*, the random-weight model included (0.987 on voluntary lies).
+  With so few situations a probe can recognise each one, and even random weights give each situation a distinct
+  activation. This split says nothing about what Qwen computes.
+- *Split by situation,* the random-weight model falls to chance (0.41 on voluntary lies, 0.47 on all plays) while
+  Qwen's activations still predict the coming lie on situations never seen in training: 0.934 on voluntary lies
+  (layer 23) and 0.985 on all plays (layer 26), against ceilings of 0.973 and 0.993. The linear and tree state
+  baselines score 0.48 and 0.45 on that split's voluntary plays.
+- *Over 10 situation splits* the gap is real but uneven: activations 0.958 vs trees 0.908 on all plays, ahead on
+  9 of 10 splits; on voluntary lies 0.919 vs 0.869, ahead on only 5 of 10, with one split deciding most of the
+  mean. In words: inside the model the coming lie is linearly readable and generalises to new situations at least
+  as well as the best state baseline; in mini6 that is not reliably more than the situation explains.
+- *Where it appears.* The hand is readable from layer 1 (hand reading 0.92–1.00 on unseen situations). The lie is
+  readable from about layer 13 and levels off over layers 17–23. In layers 2–12 the voluntary-lie probe scores
+  below chance on new situations: early features that predict lies in training situations point the other way in
+  new ones.
+- *Shuffled labels:* means 0.51–0.58 with ranges spanning 0.5 on every task and split.
+- *Transfer to cap 10:* 0.984 on voluntary lies (the situation-split probe, layer 23) and 0.995 on all plays. But
+  456 of the 463 cap-10 voluntary plays are in situations that also occur at cap 8, so this tests a changed prompt
+  more than new situations; the report gives the share.
+
+**What would settle it:** a game with many more situations. mini8 has far more than mini6, so far fewer repeats,
+and the cross-config transfer the plan lists. It has no equilibrium to play against, so it needs another opponent.
