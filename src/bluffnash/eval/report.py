@@ -110,6 +110,21 @@ def _exploit_detail(players: dict[str, Any]) -> list[str]:
     return _table(header, rows)
 
 
+def _paired(diffs: dict[str, Any]) -> list[str]:
+    """Every two players' difference in mean return, on the same deals."""
+    if not diffs:
+        return []
+    rows = [[name, _ci(d["mean_return"], signed=True)] for name, d in diffs.items()]
+    return [
+        "Paired differences: both players met CFR on the same deals, so the luck of the cards"
+        " largely cancels and the interval is narrower than the two players' own intervals"
+        " suggest.",
+        "",
+        *_table(["Difference in mean return per game", "Estimate"], rows),
+        "",
+    ]
+
+
 def render(result: dict[str, Any], command: str) -> str:
     players = result["players"]
     cfg = result["config"]
@@ -136,6 +151,7 @@ def render(result: dict[str, Any], command: str) -> str:
         "",
         *_headline(players),
         "",
+        *_paired(result.get("paired_differences") or {}),
         "## Bluffing and calling, compared with CFR at the same spots",
         "",
         *_behaviour(players),

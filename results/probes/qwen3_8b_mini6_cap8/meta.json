@@ -1,0 +1,37 @@
+{
+  "settings": {
+    "model": "Qwen/Qwen3-8B",
+    "revision": "b968826d9c46dd6066d109eabc6255188de91218",
+    "dtype": "float16",
+    "reuse_prefix": true,
+    "rules": {
+      "name": "mini6",
+      "num_players": 2,
+      "num_ranks": 3,
+      "num_suits": 2,
+      "hand_size": 2,
+      "min_play": 1,
+      "max_play": 2,
+      "claim_mode": "sequence",
+      "allow_single_final": true,
+      "challenge_rights": "any",
+      "max_turns": 8
+    },
+    "policy": "results/cfr/mini6_cap8/policy.npz",
+    "seed": 0,
+    "prompt_version": "v1"
+  },
+  "device": "mps",
+  "provenance": {
+    "git_commit": "7b05d09724becb887209cf6329752ffb575864f7",
+    "git_dirty": true,
+    "python": "3.12.16",
+    "packages": {
+      "bluffnash": "0.1.0",
+      "numpy": "2.5.5",
+      "open_spiel": "2.0.2",
+      "pydantic": "2.14.4"
+    },
+    "created_utc": "2026-12-22T00:18:12+00:00"
+  }
+}

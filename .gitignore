@@ -18,6 +18,16 @@ htmlcov/
 # Experiment outputs: raw runs stay local; commit small summaries explicitly
 results/*
 !results/.gitkeep
+# ...except the recorded runs a fresh clone cannot redo for free (D41): the LLM games (API cost)
+# and the main probe run's small outputs (its activations need the 16 GB model and stay local)
+!results/llm/
+results/llm/*
+!results/llm/haiku55_mini6_cap8/
+!results/llm/sonnet55_mini6_cap8/
+!results/probes/
+results/probes/*
+!results/probes/qwen3_8b_mini6_cap8/
+results/probes/qwen3_8b_mini6_cap8/acts/
 llm_cache/
 activations/
 *.npy

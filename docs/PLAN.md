@@ -83,7 +83,8 @@ Tooling: `uv`, `pytest` + `hypothesis` (property tests on the engine), `ruff`, `
    transfer; mini8 needs an opponent without an equilibrium). On unseen situations the coming lie is readable from
    layer ~13 (0.93 voluntary, ceiling 0.97), at least as well as the best state baseline but not reliably better.
    Open: a mini8 run with many more situations; optional steering.
-4. Phase 8, the write-up.
+4. Phase 8, the write-up. Built (D41): `reports/results.md` generated from run outputs, the README with findings and
+   three tiers of reproduction, and the recorded LLM and probe runs committed.
 
 Phase 5 (MCP server) and Phase 6c (three players) come after these.
 

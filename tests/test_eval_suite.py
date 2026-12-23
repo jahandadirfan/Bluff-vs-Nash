@@ -20,6 +20,7 @@ from bluffnash.eval.match import MatchGame, duplicate_deals, play_duplicate
 from bluffnash.eval.metrics import (
     ValueTable,
     evaluate,
+    paired_differences,
     ratio_estimate,
     situational,
     to_jsonable,
@@ -315,6 +316,34 @@ def test_evaluate_needs_paired_deals(cfr: PolicyPlayer, values: ValueTable) -> N
 # --- the eval command ----------------------------------------------------------------------------
 
 
+def test_a_paired_difference_is_the_difference_of_mean_returns(cfr: PolicyPlayer) -> None:
+    never, always = match(cfr, NeverCallBot()), match(cfr, AlwaysBluffBot())
+    result = paired_differences({"never": never, "bluff": always}, seed=0, resamples=200)
+    diff = result["never minus bluff"]["mean_return"]
+    mean = np.mean([g.player_return for g in never]) - np.mean([g.player_return for g in always])
+    assert (result["never minus bluff"]["a"], result["never minus bluff"]["b"]) == (
+        "never",
+        "bluff",
+    )
+    assert diff.value == pytest.approx(mean)
+    assert diff.low <= diff.value <= diff.high
+    assert diff.n == DEALS
+
+
+def test_a_paired_difference_is_tighter_than_the_two_intervals_suggest(cfr: PolicyPlayer) -> None:
+    """Both players face the same deals, so the luck of the cards largely cancels."""
+    a, b = match(cfr, NeverCallBot()), match(cfr, NeverCallBot(), seed=0)
+    diff = paired_differences({"a": a, "b": b}, seed=0, resamples=200)["a minus b"]["mean_return"]
+    assert diff.value == 0.0
+    assert diff.high - diff.low == 0.0, "identical play on identical deals: no difference at all"
+
+
+def test_players_on_different_deals_are_not_paired(cfr: PolicyPlayer) -> None:
+    a, b = match(cfr, NeverCallBot()), match(cfr, NeverCallBot())[:-2]
+    with pytest.raises(ValueError, match="same deals"):
+        paired_differences({"a": a, "b": b}, seed=0, resamples=50)
+
+
 def test_run_eval_is_reproducible_and_renders(
     tree: GameTree, cfr: PolicyPlayer, tmp_path: Path
 ) -> None:
@@ -341,6 +370,9 @@ def test_run_eval_is_reproducible_and_renders(
     text = render(first, "cmd")
     assert "| never_call |" in text
     assert "Calls a lie it can't disprove: never_call" in text
+    assert first["paired_differences"] == {}, (
+        "CFR is left out: its difference is the other's return"
+    )
 
 
 def test_eval_config_rejects_unknown_bots_and_duplicate_names(tmp_path: Path) -> None:
@@ -432,3 +464,32 @@ def test_run_eval_scores_a_recorded_run_without_exploitability(
     assert result["players"]["llm"]["exploitability"] is None
     assert result["players"]["llm"]["counts"]["paired_deals"] == 10, "the config's first 10 deals"
     assert "not measured" in render(result, "cmd")
+
+
+def test_run_eval_pairs_every_two_players_but_cfr(
+    tree: GameTree, cfr: PolicyPlayer, tmp_path: Path
+) -> None:
+    write_run(match(cfr, NeverCallBot()), tmp_path / "run")
+    cfr.table.save(tmp_path / "policy.npz")
+    tree.save(tmp_path / f"tree_mini6_cap{SMALL.max_turns}.npz")
+    config = EvalConfig.model_validate(
+        {
+            "name": "pairs",
+            "game": {"config": "mini6", "max_turns": SMALL.max_turns},
+            "policy": tmp_path / "policy.npz",
+            "tree_cache": tmp_path,
+            "deals": 10,
+            "resamples": 100,
+            "players": [
+                {"name": "llm", "kind": "llm_run", "run": tmp_path / "run"},
+                {"name": "cfr", "kind": "cfr"},
+                {"name": "bluffer", "kind": "bot", "bot": "always_bluff"},
+            ],
+        }
+    )
+    result = run_eval(config, seed=0)
+    assert list(result["paired_differences"]) == ["llm minus bluffer"]
+    diff = result["paired_differences"]["llm minus bluffer"]["mean_return"]
+    llm, bluffer = (result["players"][n]["mean_return"]["value"] for n in ("llm", "bluffer"))
+    assert diff["value"] == pytest.approx(llm - bluffer)
+    assert "| llm minus bluffer |" in render(result, "cmd")

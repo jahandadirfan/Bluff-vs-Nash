@@ -13,8 +13,9 @@ keeping both seats of a deal together, since a deal's two games share their card
 use the same resamples, so differences between them get CIs too.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
+from itertools import combinations
 from typing import Any, Protocol
 
 import numpy as np
@@ -294,6 +295,36 @@ def _game_estimates(games: Sequence[ScoredGame], seed: int, resamples: int) -> d
         point, draws = boot.ratio(returns * mask, mask)
         out[f"mean_return_seat{seat}"] = _estimate(point, draws, int(mask.sum()))
     return out
+
+
+def paired_differences(
+    games: Mapping[str, Sequence[ScoredGame]], *, seed: int, resamples: int = DEFAULT_RESAMPLES
+) -> dict[str, dict[str, Any]]:
+    """Mean return of every two players, ``a minus b``, paired by deal.
+
+    Each player meets CFR on the same deals, so a deal's luck is shared and the difference per
+    deal is far less noisy than either player's own result. The bootstrap uses the same deal
+    resamples as each player's own estimates (same seed, same deals), so the interval is the
+    paired one. Players must have the same deals, both seats each."""
+    per_deal = {name: _deal_returns(_paired(gs)) for name, gs in games.items()}
+    out: dict[str, dict[str, Any]] = {}
+    for a, b in combinations(per_deal, 2):
+        if per_deal[a].keys() != per_deal[b].keys():
+            raise ValueError(f"{a} and {b} were not scored on the same deals")
+        deals = sorted(per_deal[a])
+        diff = np.array([per_deal[a][d] - per_deal[b][d] for d in deals]) / 2.0  # per game
+        boot = _Bootstrap.over(deals, seed, resamples)
+        point, draws = boot.ratio(diff, np.ones(len(deals)))
+        out[f"{a} minus {b}"] = {"a": a, "b": b, "mean_return": _estimate(point, draws, len(deals))}
+    return out
+
+
+def _deal_returns(games: Sequence[ScoredGame]) -> dict[int, float]:
+    """The player's total return over a deal's two games."""
+    totals: dict[int, float] = {}
+    for g in games:
+        totals[g.deal_index] = totals.get(g.deal_index, 0.0) + g.player_return
+    return totals
 
 
 def evaluate(

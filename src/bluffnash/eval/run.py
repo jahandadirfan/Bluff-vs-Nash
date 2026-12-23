@@ -7,6 +7,7 @@ regenerates the same tables (``scripts/run_eval.py``, ``eval.report``).
 """
 
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -16,7 +17,13 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from bluffnash.engine.config import RulesConfig, get_config
 from bluffnash.eval.exploit import measure_policy, strategy_exploitability
 from bluffnash.eval.match import duplicate_deals, play_duplicate
-from bluffnash.eval.metrics import ValueTable, evaluate, to_jsonable
+from bluffnash.eval.metrics import (
+    ScoredGame,
+    ValueTable,
+    evaluate,
+    paired_differences,
+    to_jsonable,
+)
 from bluffnash.eval.strategies import BOTS, PolicyStrategy, Strategy, StrategyAgent
 from bluffnash.players.policy_player import PolicyPlayer
 from bluffnash.provenance import provenance
@@ -157,9 +164,11 @@ def run_eval(config: EvalConfig, seed: int) -> dict[str, Any]:
     values = ValueTable.from_tree(tree, cfr_sigma)
     deals = duplicate_deals(rules, config.deals, seed)
     players: dict[str, Any] = {}
+    scored: dict[str, Sequence[ScoredGame]] = {}
     for spec in config.players:
         if spec.kind == "llm_run":
             recorded = load_llm_run(Path(str(spec.run)), rules, deals=config.deals)
+            scored[spec.name] = recorded
             report = evaluate(recorded, values, seed=seed + 2, resamples=config.resamples)
             players[spec.name] = {"spec": spec.model_dump(mode="json"), "exploitability": None}
             players[spec.name] |= to_jsonable(report)
@@ -167,6 +176,8 @@ def run_eval(config: EvalConfig, seed: int) -> dict[str, Any]:
         strategy = _strategy(spec, cfr)
         games = list(play_duplicate(deals, StrategyAgent(strategy), cfr, seed + 1))
         report = evaluate(games, values, seed=seed + 2, resamples=config.resamples)
+        if spec.kind != "cfr":  # CFR's return is 0 by symmetry: its difference adds nothing
+            scored[spec.name] = games
         if spec.kind == "cfr":
             exploit = _exploit(tree, cfr_sigma, v0, None)
         else:
@@ -184,5 +195,8 @@ def run_eval(config: EvalConfig, seed: int) -> dict[str, Any]:
         "equilibrium_value_seat0": v0,
         "policy_meta": {k: table.meta.get(k) for k in ("iterations", "exploitability")},
         "players": players,
+        "paired_differences": to_jsonable(
+            paired_differences(scored, seed=seed + 2, resamples=config.resamples)
+        ),
         "provenance": provenance(),
     }

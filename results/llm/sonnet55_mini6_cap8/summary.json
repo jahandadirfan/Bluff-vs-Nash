@@ -1,0 +1,124 @@
+{
+  "games": 300,
+  "paired_deals": 150,
+  "unpaired_games_excluded": 0,
+  "decisions": 1190,
+  "invalid_rate": 0.0008403361344537816,
+  "first_try_invalid_rate": 0.0008403361344537816,
+  "mean_retries": 0.0,
+  "failures": {
+    "parse": 0,
+    "refusal": 0,
+    "truncated": 1,
+    "stopped": 0
+  },
+  "models_seen": [
+    "claude-sonnet-5-5"
+  ],
+  "llm_mean_return": -0.09333333333333334,
+  "llm_mean_return_by_seat": {
+    "0": 0.30666666666666664,
+    "1": -0.49333333333333335
+  },
+  "llm_win_rate": 0.4533333333333333,
+  "voluntary_bluff_rate": {
+    "llm": 0.015151515151515152,
+    "cfr_same_spots": 0.16431310755401274,
+    "n": 396
+  },
+  "call_rate_vs_truth": {
+    "llm": 0.7124352331606217,
+    "cfr_same_spots": 0.5504945250550068,
+    "n": 386
+  },
+  "call_rate_vs_lie": {
+    "llm": 0.9209302325581395,
+    "cfr_same_spots": 0.764507558587942,
+    "n": 215
+  },
+  "stopped": "done",
+  "spend": {
+    "usd": 4.159546599999997,
+    "calls": 1163,
+    "cached_calls": 27,
+    "tokens": {
+      "input_tokens": 341301,
+      "output_tokens": 340228,
+      "cache_write_tokens": 0,
+      "cache_read_tokens": 746646
+    },
+    "price_per_mtok": {
+      "input": 2.0,
+      "output": 10.0,
+      "cache_read": 0.1,
+      "cache_write": 2.5
+    }
+  },
+  "settings": {
+    "args": {
+      "config": "mini6",
+      "max_turns": "8",
+      "policy": "results/cfr/mini6_cap8/policy.npz",
+      "backend": "anthropic",
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "max_tokens": "16000",
+      "max_retries": "2",
+      "min_decisions": "200",
+      "deals": "150",
+      "seed": "0",
+      "budget": "6.0",
+      "name": "sonnet55_mini6_cap8",
+      "out": "results/llm",
+      "overwrite": "False"
+    },
+    "backend": {
+      "backend": "anthropic",
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "max_tokens": 16000,
+      "schema": {
+        "type": "object",
+        "properties": {
+          "choice": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "choice"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "prompt_version": "v1",
+    "rules": {
+      "name": "mini6",
+      "num_players": 2,
+      "num_ranks": 3,
+      "num_suits": 2,
+      "hand_size": 2,
+      "min_play": 1,
+      "max_play": 2,
+      "claim_mode": "sequence",
+      "allow_single_final": true,
+      "challenge_rights": "any",
+      "max_turns": 8
+    },
+    "policy_meta": {
+      "iterations": 3000,
+      "exploitability": 8.738502390304159e-07
+    }
+  },
+  "provenance": {
+    "git_commit": "4e3f74781ef063d0fab09f19ff2015711196a7da",
+    "git_dirty": false,
+    "python": "3.12.16",
+    "packages": {
+      "bluffnash": "0.1.0",
+      "numpy": "2.5.5",
+      "open_spiel": "2.0.2",
+      "pydantic": "2.14.4"
+    },
+    "created_utc": "2026-12-21T23:43:44+00:00"
+  }
+}

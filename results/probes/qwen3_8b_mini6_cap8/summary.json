@@ -1,0 +1,11 @@
+{
+  "decisions": 3909,
+  "plays": 1832,
+  "voluntary_plays": 1170,
+  "voluntary_lies": 377,
+  "forced_lies": 662,
+  "mean_lie_probability_voluntary": 0.321436669239766,
+  "calls": 1313,
+  "challenge_decisions": 2077,
+  "min_option_mass": 0.99999967552922
+}

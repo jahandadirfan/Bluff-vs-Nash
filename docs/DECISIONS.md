@@ -1496,3 +1496,44 @@ plays where honesty was possible (32%) and on all 662 forced ones.
 
 **What would settle it:** a game with many more situations. mini8 has far more than mini6, so far fewer repeats,
 and the cross-config transfer the plan lists. It has no equilibrium to play against, so it needs another opponent.
+
+## D41 — Phase 8: a generated results report, committed recordings, and a fresh-clone check
+
+**`reports/results.md` is generated, never typed.** `scripts/write_results.py` (logic in `bluffnash.results`) reads
+the JSON each phase writes: the solver's `run.json`, the evaluations' and the exploiter's `metrics.json`, and the
+probe results. It writes one report with the headline tables, three figures, and a Sources table giving the commit
+each run came from. A run that is missing leaves its section naming the command that produces it, so the report
+works on a partial checkout. The README quotes these numbers; the phase reports keep the detail.
+
+**Paired differences moved into the evaluation.** "Sonnet beats Haiku by 0.133 a game" (D38) was computed by hand.
+`eval.metrics.paired_differences` now gives every two players' difference in mean return, paired by deal, and
+`run_eval` reports it for every pair except CFR (whose return is 0, so its difference is the other player's own
+result). It reuses the evaluation's deal resamples, the same seed over the same deals, so the interval is the paired
+one. On the Sonnet config it gives +0.133 [+0.073, +0.203]. The hand calculation's interval, [+0.070, +0.200], came
+from other random resamples; the estimate is the same.
+
+**Recorded runs a clone cannot redo for free are committed** (the user's choice). `.gitignore` keeps `results/`
+local except two kinds of run, 8 MB in all:
+- *the Haiku and Sonnet recordings* (games, decisions, summary). Redoing them costs API credits, and the models
+  sample, so a new recording would differ anyway. With them, every LLM number re-scores from a clone at no cost.
+  The API response cache stays local;
+- *the main probe run's small outputs* (decisions, games, summary, settings and the trained-probe results). Its
+  activations (2.7 GB, plus the random-weight replay and the cap-10 run) need the 16 GB model and stay out. With
+  these files the results report has its probe section in a fresh clone.
+
+Both were scanned before committing: no keys, no personal details, no absolute paths.
+
+**Three tiers of reproduction, in the README.** Free and about an hour: solve both equilibria, the equilibrium
+report, the three evaluations, the exploiter, the results report. Free but about 3 hours and a 16 GB download: the
+probes. Paid: re-recording the LLM games, with the exact commands and their budgets.
+
+**Checked from a fresh clone.** A clone of `899356d` with this change applied (and only the files git would hold)
+ran the free tier from scratch in 60 minutes on the laptop: cap 8 solve 278 s, cap 10 solve 1,661 s, the exploiter
+1,597 s, everything else under a minute each. Every number in every report matched the committed reports exactly
+(exploitabilities, values, each evaluation and each exploiter result); only solve times, provenance lines and the
+new paired-differences sections differed. The full test suite (380 tests), ruff and mypy passed.
+
+**Figures.** Static PNGs from matplotlib (already a dependency for the probe plot; a static image travels with the
+markdown on GitHub, where an interactive chart would not). They use the reference palette's first three
+categorical slots, validated as a set, on white, with text in neutral inks. Points have 95% interval whiskers, and
+each player appears once, from its largest evaluation, while the tables list every evaluation.
