@@ -6,7 +6,7 @@ Rates below 100% for challenging a lie your own hand proves false are not mistak
 
 ## mini6_cap8
 
-245,258 information sets, 801,123 tree nodes. 3000 CFR+ iterations in 257s; exploitability **8.74e-07** (game units: win +1, loss -1). Seat 0 (moves first) expects **+0.333** per game; 0.0% of games hit the turn cap (draw).
+245,258 information sets, 801,123 tree nodes. 3000 CFR+ iterations in 224s; exploitability **8.74e-07** (game units: win +1, loss -1). Seat 0 (moves first) expects **+0.333** per game; 0.0% of games hit the turn cap (draw).
 
 Convergence: 100: 7.8e-04, 200: 2.0e-04, 500: 3.1e-05, 1000: 7.9e-06, 2000: 2.0e-06, 3000: 8.7e-07
 
@@ -45,7 +45,7 @@ Lazy best-response cost: information sets of the measured player that a best res
 
 ## mini6_cap10
 
-2,125,765 information sets, 6,775,551 tree nodes. 2000 CFR+ iterations in 1451s; exploitability **2.03e-06** (game units: win +1, loss -1). Seat 0 (moves first) expects **+0.333** per game; 0.0% of games hit the turn cap (draw).
+2,125,765 information sets, 6,775,551 tree nodes. 2000 CFR+ iterations in 1501s; exploitability **2.03e-06** (game units: win +1, loss -1). Seat 0 (moves first) expects **+0.333** per game; 0.0% of games hit the turn cap (draw).
 
 Convergence: 100: 8.1e-04, 200: 2.0e-04, 500: 3.2e-05, 1000: 8.1e-06, 2000: 2.0e-06
 
