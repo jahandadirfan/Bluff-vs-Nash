@@ -12,6 +12,7 @@ PACKAGES = ("bluffnash", "numpy", "open_spiel", "pydantic")
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PACKAGE_DIR = Path(__file__).resolve().parent
 ENGINE_SOURCES = ("engine", "spiel/minibluff.py", "solvers/tree.py")
+GENERATED_DIRS = ("reports/",)  # outputs the pipeline writes; they can't change a result
 
 
 def house_fingerprint() -> str:
@@ -56,11 +57,26 @@ def _version(package: str) -> str | None:
         return None
 
 
+def is_dirty(porcelain: str) -> bool:
+    """Whether `git status --porcelain` output shows a change that could alter a result.
+
+    Generated reports don't count: a pipeline rewrites `reports/` step by step, and the later
+    steps would otherwise record their clean commit as dirty. A rename counts if either side
+    is outside `reports/`.
+    """
+    for line in porcelain.splitlines():
+        parts = line.split(maxsplit=1)  # status code, then the path(s)
+        paths = parts[1].split(" -> ") if len(parts) == 2 else []
+        if any(not path.strip('"').startswith(GENERATED_DIRS) for path in paths if path):
+            return True
+    return False
+
+
 def provenance() -> dict[str, Any]:
     status = _git("status", "--porcelain")
     return {
         "git_commit": _git("rev-parse", "HEAD"),
-        "git_dirty": None if status is None else bool(status),
+        "git_dirty": None if status is None else is_dirty(status),
         "python": platform.python_version(),
         "packages": {p: _version(p) for p in PACKAGES},
         "created_utc": datetime.now(UTC).isoformat(timespec="seconds"),

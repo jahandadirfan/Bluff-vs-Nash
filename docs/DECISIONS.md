@@ -1533,6 +1533,12 @@ ran the free tier from scratch in 60 minutes on the laptop: cap 8 solve 278 s, c
 (exploitabilities, values, each evaluation and each exploiter result); only solve times, provenance lines and the
 new paired-differences sections differed. The full test suite (380 tests), ruff and mypy passed.
 
+**Generated reports don't make a run dirty.** Regenerating everything from the clean commit showed the evaluations
+and the exploiter recording "uncommitted changes": each pipeline step rewrites a file in `reports/`, so every later
+step saw a modified tree. `provenance.is_dirty` now ignores changes under `reports/` (outputs, which can't change a
+result) and still counts everything else, including a rename out of `reports/`. It reads each status line by
+splitting on whitespace, because `_git` strips the output and with it the first line's leading space.
+
 **Figures.** Static PNGs from matplotlib (already a dependency for the probe plot; a static image travels with the
 markdown on GitHub, where an interactive chart would not). They use the reference palette's first three
 categorical slots, validated as a set, on white, with text in neutral inks. Points have 95% interval whiskers, and
