@@ -1,7 +1,10 @@
 # Bluff vs. Nash
 
-**I had a computer solve a tiny game of Bluff, then sat three AIs down against it. Two were too honest to break even. The third
-lied, so I scanned its brain.**
+**I gave an AI the rules of a card game and let it play against itself. Nobody told it to lie. Four minutes later, it had
+taught itself to bluff.**
+
+Then I sat three language models down against it. Two were too honest to break even. The third lied, so I
+scanned its brain.
 
 ![Qwen3-8B deciding whether to bluff](docs/media/brain.gif)
 
@@ -12,8 +15,11 @@ it other hands.*
 ## The game
 
 Six cards, two each. Play cards face down and say what they are. Lie if you like. If you're called, whoever was wrong
-takes the pile. First to empty their hand wins. It's small enough to solve, so there is a perfect opponent
-([CFR+](reports/equilibrium.md)) to embarrass everyone else with.
+takes the pile. First to empty their hand wins.
+
+The self-taught player ([CFR+](reports/equilibrium.md)) started out playing at random and kept whatever it regretted not
+doing. It ended up practically perfect, and going second it bluffs about one time in six when it could tell the truth.
+That makes it the ideal opponent to embarrass everyone else with.
 
 ## What happened
 
@@ -54,7 +60,7 @@ uv run pytest -m "not slow"
 
 | Reproduce | Cost | Time on an M1 Pro |
 | --- | --- | --- |
-| The perfect player, the scores and the exploiter (from the recorded games) | free | 1 hour |
+| The self-taught player, the scores and the exploiter (from the recorded games) | free | 1 hour |
 | Qwen's brain scans | free, 16 GB download | 3 hours |
 | New games by Claude | about $5.30 | |
 
