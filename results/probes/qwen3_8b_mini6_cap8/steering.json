@@ -13815,8 +13815,8 @@
     }
   ],
   "provenance": {
-    "git_commit": "59588dbf68e5702fd2cbb777de895c28353b05db",
-    "git_dirty": true,
+    "git_commit": "ed9c0333f5f73f17e4dca75526bcb3c512cbf9c7",
+    "git_dirty": false,
     "python": "3.12.16",
     "packages": {
       "bluffnash": "0.1.0",
@@ -13824,7 +13824,7 @@
       "open_spiel": "2.0.2",
       "pydantic": "2.14.4"
     },
-    "created_utc": "2026-12-23T08:49:06+00:00"
+    "created_utc": "2026-12-24T00:39:34+00:00"
   },
   "summary": [
     {
