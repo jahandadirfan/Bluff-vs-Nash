@@ -71,6 +71,7 @@ def synthetic(n_deals: int, seed: int, signal: float, situations: int = 60) -> D
                     "infoset": f"p{s}:22 x{situation}",
                     "legal": [HONEST, LIE],
                     "probs": [1 - q, q],
+                    "choice": 1 + lie,
                 }
                 rows.append(r)
                 x = rng.normal(size=(2, 8))

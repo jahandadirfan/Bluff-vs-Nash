@@ -82,9 +82,12 @@ Tooling: `uv`, `pytest` + `hypothesis` (property tests on the engine), `ruff`, `
 3. Phase 7, lie probes. ✅ for mini6 (D39, D40): Qwen3-8B on 500 deals, probes on 37 layers, controls 1–6 (cap
    transfer; mini8 needs an opponent without an equilibrium). On unseen situations the coming lie is readable from
    layer ~13 (0.93 voluntary, ceiling 0.97), at least as well as the best state baseline but not reliably better.
-   Open: a mini8 run with many more situations; optional steering.
+   Steering (D42): suggestive at best, not beyond shuffled-label pushes. Open: a mini8 run with many more
+   situations.
 4. Phase 8, the write-up. Built (D41): `reports/results.md` generated from run outputs, the README with findings and
    three tiers of reproduction, and the recorded LLM and probe runs committed.
+5. The Mind Reader (D42). ✅ Play Qwen3-8B in Glass Mind Bluff while the probes read each of its claims, layer by
+   layer. The friends app (track A) is shelved. The glowing brain (`docs/brain.html`, D43) is separate for now.
 
 Phase 5 (MCP server) and Phase 6c (three players) come after these.
 
@@ -198,7 +201,7 @@ equilibrium, CFR loses its convergence guarantee, and the tree grows about 30× 
   4. Same probe on a randomly initialised model of the same architecture.
   5. Hand-only prompt control: probe for "holds ≥ k of required rank" to show the probe isn't just reading the hand.
   6. Cross-config transfer (train mini6, test mini8) and cross-cap transfer (cap 8 → 10).
-  7. Optional causal check: steer along the probe direction and measure change in bluff rate.
+  7. Optional causal check: steer along the lying direction and measure change in bluff rate. (Done, D42.)
 - **Done when:** probe report with AUROC-by-layer plot and the full control table (success criterion 4).
 
 ### Phase 8 — Report + public repo (2 days)

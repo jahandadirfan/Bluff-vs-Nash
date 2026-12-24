@@ -79,6 +79,10 @@ p {
   align-items: center;
 }
 
+.controls[hidden] {
+  display: none;
+}
+
 .controls label {
   color: var(--muted);
   font-size: 14px;

@@ -1543,3 +1543,144 @@ splitting on whitespace, because `_git` strips the output and with it the first 
 markdown on GitHub, where an interactive chart would not). They use the reference palette's first three
 categorical slots, validated as a set, on white, with text in neutral inks. Points have 95% interval whiskers, and
 each player appears once, from its largest evaluation, while the tables list every evaluation.
+
+## D42 — The Mind Reader: play Qwen while probes read its claims
+
+**What.** A second tab in Glass Mind Bluff. You play mini6 (cap 8), the game the model was recorded on, against
+Qwen3-8B running locally. As it makes a claim, its activations are read and shown before you decide to call:
+- the **cortex**: one column per layer, each dot one of the 24 neurons that moved that layer's reading most, red
+  towards a lie and blue towards the truth, lighting up layer by layer;
+- the **reading** under it, the probe's lie probability at each layer, with a flag where it settled;
+- the **inner voice**: what the model would say if it stopped at that layer (the logit lens);
+- the arithmetic: `σ(w · h + b)` and the strongest neurons at the layer you point at.
+
+After the game, the **X-ray** turns the cards up and, for each claim, plays the thought back on a 3D map of the 134
+recorded situations and compares when a probe could read the lie with when the model's output began to say its move.
+
+**Every reading is out of sample.** mini6 has only 134 situations with a play, and D40 showed that a probe can
+simply recognise the ones it trained on. A live game mostly repeats recorded situations, so one probe trained on
+everything would look better than it is. The atlas (`probes/mind_build.py`) therefore holds five sets of probes,
+each trained without a fifth of the situations: a recorded situation is read by the set that never saw it, a new one
+by the average of the five. A test flips the labels of one fold and checks that its own probes don't change. The
+penalty is fixed at the middle of D40's grid (100) and the verdict comes from layer 26, the layer D40 picked for
+this task on validation data (some of the same situations, but every layer from 18 on reads about equally well).
+
+**How good they are.** AUROC on the held-out situations, averaged within folds: 0.50 at layer 0, 0.80 at layer 12,
+0.86 at layer 16, 0.97–0.99 from layer 18 on. This is the *all plays* task: forced lies count, since you can't tell them
+from chosen ones across the table. D40's caution stands: in mini6 the situation itself predicts most of this, so the
+meter shows that the coming lie is readable, not that the probe found something beyond the situation. One shortcut
+was checked and ruled out: a probe given only the option number the model picked scores 0.51 (`option_number_auroc`,
+recomputed with every build), so the probes are not just reading "2". The scores are averaged within folds because pooling mixes probes with
+different base rates: pooled, layer 0, which is the same for every decision, scored 0.40 instead of 0.50.
+
+**Words used on the screen.** "Neuron" here is one of the 4,096 coordinates of the residual stream, not a unit
+inside an MLP. Its pull is `weight × (value − average value)`; all pulls plus a constant add up to the log-odds
+(tested). Lines in the cortex join a coordinate to itself in the next layer when it is on both lists. No other
+connections are drawn, because none were measured. "Settled" is the first layer after which every reading up to
+layer 26 is on the verdict's side. The lens at early layers is a rough guide: those layers aren't trained to be read
+as words.
+
+**The 3D map.** Left to right is the probe's log-odds; the other two axes are the two widest directions of what the
+probe does not use, scaled per layer. Each layer is turned to line up with the one before (orthogonal Procrustes),
+so movement on screen is the model's and not the axes'. Stars are coloured by the model's own lie probability.
+
+**What the screen may show.** The readings say something about Qwen's hand: that is the game. Nothing else may.
+Its cards, legal moves, probabilities and the truth of its claims stay on the server until the end, and so does
+whether the situation was recorded, which depends on its hand. Review found two readings that gave these away. The
+lens's last layers are the model's real answer, so they carried its move numbers and probabilities: a layer where
+the lens names a number is now sent empty until the X-ray (a word like 第二种 stays: it is a reading, and a hint).
+And the 3D map, sent up front, let a reading be matched to its star, giving the exact situation: it now opens with
+the X-ray. (Someone who saves the map from one game could still match it in the next. It's a local game; that is
+their choice.) One test gives the model different hidden cards while holding its activations fixed, and the screen
+must be identical; others check these two. Qwen gets the same `Observation` and prompt as in
+the recorded runs and is never told it is being read. All rules are the engine's.
+
+**Measured in play.** 27 live games against a player making random legal moves: 39 of Qwen's 40 claims were read
+right, 14 of 15 in situations that were never recorded, and all 24 where it could have been honest. The miss was a
+forced lie in a new situation (read as 8%). Every reading had settled by layer 25, while the output put half its
+probability on a move number only from layers 30–36. Half of the readings settled by layer 4, but that mostly means
+they never crossed the middle, not that Qwen had decided: layers 1–16 read unseen situations at only 0.60–0.89.
+Between the two, the lens often shows Chinese words for the choice: 第二种, "the second kind", at layer 26 for what
+comes out as `2`. A decision takes 0.9 s (median), the first one longer while the shared prompt is computed.
+
+**Steering: tried, not established, so there is no "conscience dial".** The plan was a dial that pushes Qwen towards
+lying or honesty. `scripts/steer_lies.py` measures whether that works: it adds the difference between the average
+state before a lie and before an honest claim (computed without the situation being tested) to the answer token at
+layer 20, on the 23 situations where honesty was possible and Qwen was undecided (lie probability 0.02–0.98). The
+controls are 20 pushes of the same length along the same difference computed with shuffled labels, because any large
+push can change an answer (`reports/steering_qwen3_8b_mini6_cap8.md`):
+
+| strength | swing in P(lie), away → towards | controls that swing it as far |
+| --- | --- | --- |
+| 2 | +0.03 [+0.00, +0.06] | 11 of 20 |
+| 4 | +0.10 [+0.03, +0.18] | 2 of 20 |
+| 8 | +0.15 [+0.06, +0.25] | 1 of 20 |
+
+It moves the right way, but weakly, only at several times the natural distance between the two states, and one or
+two arbitrary pushes in twenty do as much. Two quick pilots (20 and 8 situations, one control each, not kept)
+at layers 12–32, and on every token of the decision instead of the last, also showed nothing beyond the control. So the direction the probe
+*reads* is not shown to be one the model *uses*, and a dial would have promised control that isn't there. This
+closes control 7 of Phase 7, for this method, as "suggestive at best". The push is cheap to test because it is added
+only at the last position: the rest of the prompt runs once and each push reruns one token.
+
+**The server.** The model is loaded only when someone presses "Wake Qwen up", in a background thread, while the page
+polls. It is never downloaded from the page: if it isn't on disk, the message gives the command. One lock covers the
+GPU and the game being changed, so two quick clicks can't cross. The rest of the site still starts without
+importing torch (tested).
+
+**Why these tools.**
+- *Canvas for the 3D map, not three.js.* The scene is 134 points and one path; projecting them takes about ten lines.
+  three.js would have added more to the page than the rest of the app together. The page went from 74 to 80 kB
+  gzipped.
+- *numpy for reading, scikit-learn only for building.* Loading an atlas takes no pickled model objects, just arrays
+  (`allow_pickle=False`), and a reading is a matrix product.
+- *Forward hooks for steering, not `nnsight`* (left open in D39): one pre-hook on one block is all it takes.
+- *The atlas is committed* (4.5 MB). Building it needs the 1.1 GB of activations, which stay local (D41), and without
+  it a clone couldn't play even with the model downloaded.
+
+**Tests.** The chooser's push against an independent full pass with the vector added by hand; the lens's last layer
+against the real answer; the atlas properties above on synthetic runs; whole games with the tiny random model; the
+screen's leak test; the API from asleep to X-ray, including a failed load and a retry.
+
+## D43 — The glowing brain, and why a thought transplant isn't in it
+
+**What.** `docs/brain.html` shows Qwen3-8B at one moment of mini6 (you played one card, it let it stand, it must claim
+2s) with the six hands it was recorded with there. Activity runs from the back of a 3D brain to the front, layer by
+layer. Holding 2 3 it tells the truth; holding A 2 it could, and lies 87% of the time. "Show only what changed" lights
+only the difference from the honest hand. The README's GIF is this page, filmed.
+
+**What is real and what is drawn.** Each light is one coordinate of the residual stream at one layer, as in D42, and
+its brightness is recorded activity. The brain's shape and where a neuron sits are drawn: front to back is the layer,
+and each group has its side. The page says so. Wires join a neuron to the one a layer on, in its group, that moves
+most like it over the 134 situations: likeness, not a measured connection.
+
+**How a neuron gets its colour.** Its activity is correlated with the model's cards, the rank to claim and the state
+of the table, in two random halves of the situations. It counts as following one only if both halves reach 0.5 with
+the same sign. 38% of all layer-and-neuron pairs do; with shuffled labels none did. The red and blue ones are those
+that move the lie reading most. That group is chosen by the probe's weights, so it does not show separate "lie
+neurons": hardly any single neuron followed the lie better than it followed the cards or the table. Pulls and
+percentages come from the probes that never saw that situation (D42's folds).
+
+**Readings before layer 18 are greyed out.** The probes are unreliable there (AUROC 0.60–0.89 at layers 1–16), and at
+layer 10 one gives 99% to a hand played honestly. In colour, that would look like a finding.
+
+**The thought transplant.** The tempting feature was moving a lying thought into an honest Qwen and watching it lie.
+`scripts/swap_thoughts.py` tests it first: the answer token's state in one situation replaces the state in an honest
+one. It does make Qwen "lie" up to about half the time in late layers. But the state also holds the number of the
+chosen option, and the same number can be true in one hand and a lie in another. So honest donors with such a number
+are the control. From layer 26, where the swap starts to matter, they cause as many lies as lying donors or more
+(`reports/swap_qwen3_8b_mini6_cap8.md`). What moves is the option number. The feature was dropped. This tests only the
+last token's state, over 15 receivers; a lie spread over earlier tokens would not show.
+
+**Why these tools.** Raw WebGL in one file: about 50,000 points at 120 frames a second, no library, no server, opens
+from disk. three.js would add a dependency to draw points and lines. The film is made frame by frame in headless
+Chrome, so it doesn't depend on the machine's speed, and joined with Pillow, which matplotlib already brings; ffmpeg
+would be one more thing to install. The GIF uses a fixed palette of the page's colours, because an automatic one
+dropped the orange and purple.
+
+**The README** is now one short page: the findings, the caveat, and how to run it. All commands moved to
+`docs/REPRODUCE.md`.
+
+**Tests.** A neuron counts only if both halves agree; each hand is read by the probes that never saw it; the page's
+arrays line up; donors come in both kinds and their number is a lie for the receiver; a transplant gives exactly the
+donor's state.

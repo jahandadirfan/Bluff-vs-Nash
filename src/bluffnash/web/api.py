@@ -22,6 +22,7 @@ from bluffnash.web.game import (
     to_action,
     xray,
 )
+from bluffnash.web.mind_api import MindHost, mind_router
 from bluffnash.web.schema import DialIn, Move, NewGame, Step, View, XRay
 
 MAX_GAMES = 50
@@ -34,8 +35,9 @@ class GameOut(BaseModel):
     steps: list[Step] = []
 
 
-def create_app(static_dir: Path | None = WEB_DIST) -> FastAPI:
+def create_app(static_dir: Path | None = WEB_DIST, mind: MindHost | None = None) -> FastAPI:
     app = FastAPI(title="Glass Mind Bluff")
+    app.include_router(mind_router(mind or MindHost()))
     games: OrderedDict[str, GlassGame] = OrderedDict()
 
     def load(game_id: str) -> GlassGame:

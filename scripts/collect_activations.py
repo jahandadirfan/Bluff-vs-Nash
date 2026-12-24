@@ -14,20 +14,16 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-import torch
-from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from bluffnash.engine.config import get_config
 from bluffnash.eval.match import duplicate_deals
 from bluffnash.llm.prompt import PROMPT_VERSION
 from bluffnash.players.policy_player import PolicyPlayer
-from bluffnash.probes.chooser import Chooser
 from bluffnash.probes.collect import collect, load_run
+from bluffnash.probes.loading import DTYPES, best_device, load_chooser
 from bluffnash.probes.player import ProbePlayer
 from bluffnash.provenance import provenance
 from bluffnash.solvers.policy import PolicyTable
-
-DTYPES = {"float16": torch.float16, "bfloat16": torch.bfloat16, "float32": torch.float32}
 
 
 def main() -> None:
@@ -35,7 +31,7 @@ def main() -> None:
     ap.add_argument("--model", default="Qwen/Qwen3-8B")
     ap.add_argument("--revision", default="b968826d9c46dd6066d109eabc6255188de91218")
     ap.add_argument("--dtype", choices=sorted(DTYPES), default="float16")
-    ap.add_argument("--device", default="mps" if torch.backends.mps.is_available() else "cpu")
+    ap.add_argument("--device", default=best_device())
     ap.add_argument(
         "--no-prefix-cache",
         action="store_true",
@@ -68,11 +64,9 @@ def main() -> None:
     }
     meta = {"settings": settings, "device": args.device, "provenance": provenance()}
 
-    tok = AutoTokenizer.from_pretrained(args.model, revision=args.revision)
-    model = AutoModelForCausalLM.from_pretrained(
-        args.model, revision=args.revision, dtype=DTYPES[args.dtype]
+    chooser = load_chooser(
+        args.model, args.revision, args.dtype, args.device, reuse_prefix=not args.no_prefix_cache
     )
-    chooser = Chooser(model.to(args.device).eval(), tok, reuse_prefix=not args.no_prefix_cache)
     player = ProbePlayer(chooser)
     run_dir = args.out / args.name
     deals = duplicate_deals(rules, args.deals, args.seed)

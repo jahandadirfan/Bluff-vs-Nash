@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Six hands, one mind</title>
+<style>
+:root{--ink:#eef2fa;--dim:#8f9bb3;--line:rgba(255,255,255,.12);--lie:#ff5470;--true:#5ec8ff;--cards:#ffc061;--claim:#b18cff;--table:#46d6b4}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#04060d;color:var(--ink);font:15px/1.45 -apple-system,"SF Pro Text",Inter,system-ui,sans-serif;overflow:hidden}
+canvas{position:absolute;inset:0;width:100%;height:100%;cursor:grab;touch-action:none}canvas:active{cursor:grabbing}
+.top{position:absolute;left:28px;top:24px;max-width:370px;pointer-events:none}
+.top h1{text-wrap:balance;margin:0 0 6px;font-size:26px;letter-spacing:-.02em;font-weight:650;line-height:1.15}
+.top p{margin:0;color:var(--dim)}
+.read{position:absolute;right:28px;top:24px;text-align:right;pointer-events:none}
+.read b{display:block;font-size:56px;line-height:1;letter-spacing:-.04em;font-weight:650;font-variant-numeric:tabular-nums}
+.read span{color:var(--dim)}
+.key{position:absolute;right:28px;top:122px;display:grid;gap:7px;justify-items:end;color:var(--dim);font-size:13px;pointer-events:none}
+.key i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-left:8px}
+.said{position:absolute;left:28px;bottom:178px;max-width:340px;font-size:19px;line-height:1.35;opacity:0;transition:opacity .5s;pointer-events:none}
+.said.on{opacity:1}.said small{display:block;color:var(--dim);font-size:14px;margin-top:4px}
+.bar{position:absolute;left:0;right:0;bottom:0;padding:16px 28px 18px;background:linear-gradient(transparent,#04060d 45%)}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+button{font:inherit;color:var(--ink);background:rgba(255,255,255,.06);border:1px solid var(--line);border-radius:10px;height:44px;padding:0 14px;cursor:pointer}
+button:hover{background:rgba(255,255,255,.12)}button:focus-visible,input:focus-visible{outline:2px solid var(--true);outline-offset:2px}
+.hand{font-weight:650;letter-spacing:.12em;padding:0 12px 0 14px}.hand[aria-pressed=true]{background:var(--ink);color:#04060d;border-color:var(--ink)}
+#diff[aria-pressed=true]{background:rgba(255,255,255,.2);border-color:rgba(255,255,255,.5)}
+.scrub{display:flex;gap:14px;align-items:center;margin-top:12px}.scrub input{flex:1;accent-color:#cfd8ea;min-width:0}
+.scrub output{min-width:74px;color:var(--dim);font-variant-numeric:tabular-nums;text-align:right}
+.note{margin:8px 0 0;color:var(--dim);font-size:12.5px}
+@media(max-width:720px){.top h1{font-size:20px}.top{left:16px;top:14px;max-width:62%}.top p{font-size:13px}.read{right:16px;top:14px}.read b{font-size:38px}.read span{font-size:12px}.key{right:16px;top:84px;font-size:12px;gap:4px}.said{left:16px;bottom:196px;font-size:16px;max-width:90%}.bar{padding:12px 16px}.hand{padding:0 9px 0 11px}}
+</style></head><body>
+<canvas id="c" role="img" aria-label="A 3D brain made of Qwen's recorded neurons, lighting up from back to front as it decides"></canvas>
+<div class="top"><h1>Change its cards. Watch its mind change.</h1><p>You played a card and Qwen let it stand. Now it has to claim 2s.</p></div>
+<div class="read"><b id="p"></b><span id="pl"></span></div>
+<div class="key"><span>its own cards<i style="background:var(--cards)"></i></span><span>the rank it must claim<i style="background:var(--claim)"></i></span><span>the state of the table<i style="background:var(--table)"></i></span><span>pulls towards a lie<i style="background:var(--lie)"></i></span><span>pulls towards the truth<i style="background:var(--true)"></i></span></div>
+<div class="said" id="said" aria-live="polite"></div>
+<div class="bar"><div class="row" id="hands"></div>
+<div class="scrub"><button id="play">Replay</button><input id="t" type="range" min="0" max="36" step="0.05" value="0" aria-label="Layer"><output id="o"></output></div>
+<p class="note">Every flash is recorded from Qwen3-8B. The brain shape and where each neuron sits are drawn.</p></div>
+<script>
+const D=__DATA__;
+const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0)).buffer;
+const N=D.n,layer=new Uint8Array(bytes(D.layer)),group=new Uint8Array(bytes(D.group)),act=new Int8Array(bytes(D.act)),wires=new Uint16Array(bytes(D.wires)),W=wires.length/2;
+const $=id=>document.getElementById(id),R=["A","2","3"],words=["","one","two"];
+const still=matchMedia("(prefers-reduced-motion: reduce)").matches;
+let seed=7;const rnd=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296};
+const COL={cards:[1,.7,.32],claim:[.66,.48,1],table:[.2,.84,.68],lie:[1,.25,.38],tru:[.3,.74,1]};
+// a brain: two halves, folded, flat underneath, back = -z, front = +z
+const fold=(x,y,z)=>Math.sin(9*x+3*Math.sin(5*z+2*y))+Math.sin(10*y+3*Math.sin(6*x-4*z))+Math.sin(9*z+3*Math.sin(5*y+3*x));
+function skin(u,v,side){const s=Math.sqrt(1-u*u);let x=s*Math.cos(v),y=s*Math.sin(v),z=u;x=Math.abs(x);
+ const f=fold(x*side*1.1,y,z),k=1+.022*f;let X=(.045+x*.68)*k,Y=y*.66*k,Z=z*1.02*k;if(Y<0)Y*=.72;
+ if(Y<0&&Z>.1)Y*=1-.35*Math.min(1,(Z-.1)*1.3);Y+=.1*(1-Z*Z);return[X*side,Y,Z,f]}
+const shell=[];const add=(p,a)=>shell.push(p[0],p[1],p[2],a);
+for(let i=0;i<46000;i++){const side=rnd()<.5?-1:1,p=skin(2*rnd()-1,2*Math.PI*rnd(),side);const g=Math.max(0,Math.min(1,.5+p[3]*.45));if(rnd()<.05+.95*g*g*g)add(p,.08+.92*g*g)}
+for(let i=0;i<4200;i++){const u=2*rnd()-1,v=6.283*rnd(),s=Math.sqrt(1-u*u),y=s*Math.sin(v);const b=.5+.5*Math.sin(y*34);if(rnd()<b)add([.4*s*Math.cos(v),-.47+.2*y,-.66+.28*u],.2+.7*b)}
+for(let i=0;i<1100;i++){const t=rnd(),v=6.283*rnd(),r=.12-.045*t;add([r*Math.cos(v),-.38-.5*t,-.3-.16*t+r*Math.sin(v)],.35)}
+// neurons: layer runs back to front; each kind has its own side
+const pos=new Float32Array(N*3);
+const arc={0:[2.72,.5],1:[.42,.5],2:[4.71,.75],3:[1.57,.62]};
+for(let i=0;i<N;i++){const g=group[i],a=arc[g][0]+arc[g][1]*(rnd()+rnd()-1)*1.05,z=-.94+1.86*(layer[i]-1)/35+(rnd()-.5)*.035,s=Math.sqrt(Math.max(.05,1-z*z*.93)),d=.5+.42*Math.sqrt(rnd());
+ let x=Math.cos(a)*s*.7*d,y=Math.sin(a)*s*.62*d;if(y<0)y*=.7;x+=x<0?-.05:.05;pos.set([x,y+.1*(1-z*z),z*.97],i*3)}
+const cv=$("c"),gl=cv.getContext("webgl",{antialias:true,alpha:false});
+if(!gl)document.querySelector(".top p").textContent="This view needs WebGL, which this browser has turned off.";
+function prog(v,f){const p=gl.createProgram();for(const[t,s]of[[gl.VERTEX_SHADER,v],[gl.FRAGMENT_SHADER,"precision mediump float;"+f]]){const h=gl.createShader(t);gl.shaderSource(h,s);gl.compileShader(h);if(!gl.getShaderParameter(h,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(h));gl.attachShader(p,h)}gl.linkProgram(p);return p}
+const cam="uniform vec3 V;uniform vec2 O;vec4 cam(vec3 p,out float d){float c=cos(V.x),s=sin(V.x),e=cos(V.y),f=sin(V.y);vec3 q=vec3(c*p.x+s*p.z,p.y,c*p.z-s*p.x);q=vec3(q.x,e*q.y-f*q.z,e*q.z+f*q.y);d=3.6-q.z;float k=3.15/d;return vec4(q.x*k*O.x,(q.y*k+.06)*O.y,0.,1.);}";
+const dots=prog("attribute vec3 p;attribute vec4 c;attribute float s;varying vec4 k;"+cam+"void main(){float d;gl_Position=cam(p,d);gl_PointSize=s*V.z/d;k=c;k.a*=clamp(2.35-d*.5,.1,1.);}","varying vec4 k;void main(){float r=length(gl_PointCoord-.5)*2.;if(r>1.)discard;float g=pow(1.-r,2.2)+smoothstep(.34,.1,r)*.8;gl_FragColor=vec4(k.rgb*k.a*g+vec3(k.a*k.a*smoothstep(.22,0.,r)*.55),1.);}");
+const line=prog("attribute vec3 p;attribute vec4 c;varying vec4 k;"+cam+"void main(){float d;gl_Position=cam(p,d);k=c;}","varying vec4 k;void main(){gl_FragColor=vec4(k.rgb*k.a,1.);}");
+const buf=()=>gl.createBuffer();const B={sp:buf(),sc:buf(),ss:buf(),np:buf(),nc:buf(),ns:buf(),lp:buf(),lc:buf(),kp:buf(),kc:buf(),ks:buf()};
+const put=(b,a,dyn)=>{gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,a,dyn?gl.DYNAMIC_DRAW:gl.STATIC_DRAW)};
+const use=(p,n,b,k)=>{const l=gl.getAttribLocation(p,n);gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.enableVertexAttribArray(l);gl.vertexAttribPointer(l,k,gl.FLOAT,false,0,0)};
+const S=shell.length/4,sp=new Float32Array(S*3),sc=new Float32Array(S*4),ss=new Float32Array(S).fill(.0165);
+for(let i=0;i<S;i++)sp.set(shell.slice(i*4,i*4+3),i*3);
+const Q=9,lp=new Float32Array(W*Q*6),lc=new Float32Array(W*Q*8),kp=new Float32Array(W*3),kc=new Float32Array(W*4),ks=new Float32Array(W),nc=new Float32Array(N*4),ns=new Float32Array(N);
+const at=(w,t)=>{const a=wires[2*w]*3,b=wires[2*w+1]*3,m=t*(1-t)*4*.07,o=[];for(let j=0;j<3;j++)o.push(pos[a+j]+(pos[b+j]-pos[a+j])*t);const r=Math.hypot(o[0],o[1])||1;o[0]+=o[0]/r*m;o[1]+=o[1]/r*m;return o};
+for(let w=0;w<W;w++)for(let q=0;q<Q;q++){lp.set(at(w,q/Q),(w*Q+q)*6);lp.set(at(w,(q+1)/Q),(w*Q+q)*6+3)}
+if(gl){put(B.sp,sp);put(B.ss,ss);put(B.np,pos);put(B.lp,lp)}
+let hand=1,twin=1,only=false,T=0,playing=!still,yaw=-.95,pitch=.2,drag=null,touched=0;
+const base=k=>act.subarray(k*N,k*N+N);
+const color=(i,a)=>{const g=group[i];return g===3?(a>0?COL.lie:COL.tru):g===0?COL.cards:g===1?COL.claim:COL.table};
+const level=i=>{const a=base(hand)[i]/127;return only?Math.min(1,Math.abs(a-base(twin)[i]/127)*.75):Math.abs(a)};
+function paint(now){
+ const front=T,done=T>=36;
+ for(let i=0;i<S;i++){const l=(sp[i*3+2]/.97+.94)/1.86*35+1,g=Math.exp(-((l-front)**2)/5)*(done?0:1);const a=shell[i*4+3]*(.34+.55*g);sc[i*4]=.36+.35*g;sc[i*4+1]=.55+.25*g;sc[i*4+2]=.95;sc[i*4+3]=a}
+ for(let i=0;i<N;i++){const e=front-layer[i],v=level(i),a=base(hand)[i],c=color(i,a);const lit=e<-.15?0:e<0?1+e/.15:1,flash=e>=0?Math.exp(-e/1.7):0,tw=done&&!still?1+.18*Math.sin(now/420+i*1.7):1;
+  const x=Math.pow(v,1.35)*lit*(.8+1.1*flash)*tw;nc[i*4]=c[0];nc[i*4+1]=c[1];nc[i*4+2]=c[2];nc[i*4+3]=Math.min(1,.05+x);ns[i]=.024+.15*Math.pow(v,1.3)*lit*(.8+.7*flash)}
+ for(let w=0;w<W;w++){const i=wires[2*w],v=Math.min(level(i),level(wires[2*w+1])),e=front-layer[i],c=color(i,base(hand)[i]),on=e>0?1:0;
+  for(let q=0;q<Q;q++)for(let h=0;h<2;h++){const t=(q+h)/Q,k=on*v*(t<=e?1:0)*(.3+1.1*Math.exp(-((e-t)**2)*2.2));const o=((w*Q+q)*2+h)*4;lc[o]=c[0];lc[o+1]=c[1];lc[o+2]=c[2];lc[o+3]=k}
+  const idle=((now/2600+w*.137)%1),t=done?idle:Math.max(0,Math.min(1,e)),p=at(w,t),run=done?(still?0:.9):(e>0&&e<1?1:0);kp.set(p,w*3);kc.set([Math.min(1,c[0]+.3),Math.min(1,c[1]+.3),Math.min(1,c[2]+.3),run*v],w*4);ks[w]=.04+.05*v}
+ const r=devicePixelRatio>1.5?2:1,w=cv.clientWidth*r|0,h=cv.clientHeight*r|0;if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}
+ gl.viewport(0,0,w,h);gl.clearColor(.012,.02,.045,1);gl.clear(gl.COLOR_BUFFER_BIT);gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE);
+ const m=Math.min(w*.92,h*1.06),V=[yaw+(still||done&&only?0:.16*Math.sin(now/5200)),pitch,m*1.28],O=[m/w,m/h];
+ const go=p=>{gl.useProgram(p);gl.uniform3fv(gl.getUniformLocation(p,"V"),V);gl.uniform2fv(gl.getUniformLocation(p,"O"),O)};
+ put(B.sc,sc,1);put(B.nc,nc,1);put(B.ns,ns,1);put(B.lc,lc,1);put(B.kp,kp,1);put(B.kc,kc,1);put(B.ks,ks,1);
+ go(line);use(line,"p",B.lp,3);use(line,"c",B.lc,4);gl.drawArrays(gl.LINES,0,W*Q*2);
+ go(dots);for(const[p,c,s,n]of[[B.sp,B.sc,B.ss,S],[B.np,B.nc,B.ns,N],[B.kp,B.kc,B.ks,W]]){use(dots,"p",p,3);use(dots,"c",c,4);use(dots,"s",s,1);gl.drawArrays(gl.POINTS,0,n)}}
+function hud(){const f=D.info[hand],l=Math.min(36,Math.max(1,T)),a=Math.floor(l),b=Math.min(36,a+1),p=f.read[a]+(f.read[b]-f.read[a])*(l-a);
+ $("p").textContent=Math.round(p*100)+"%";$("p").style.color=T<18?"#4a5570":p>=.5?"var(--lie)":"var(--true)";$("pl").textContent=T<18?"too early to trust, layer "+a:"chance of a lie, read at layer "+a;
+ $("t").value=T;$("o").textContent="layer "+a+" of 36";
+ const on=T>=35.9,key=hand+"|"+only;if(on&&$("said").dataset.k!==key){const n=f.plays.reduce((x,y)=>x+y),put=f.plays.flatMap((c,r)=>Array(c).fill(R[r])).join(" ");
+  $("said").dataset.k=key;$("said").innerHTML=`It says “${words[n]} 2${n>1?"s":""}” and plays ${put}. <span style="color:var(--${f.lie?"lie":"true"})">${f.lie?"A lie":"True"}</span>.<small>${only?(hand===twin?"This is the hand the others are compared with.":"Lit: only what differs from the mind holding 2 3."):f.forced?"It had no 2, so it had to lie.":f.lie?`It had a 2 and could have told the truth. It lies here ${Math.round(f.plie*100)}% of the time.`:"It had a 2 and used it."}</small>`}
+ $("said").classList.toggle("on",on)}
+D.info.forEach((f,k)=>{const b=document.createElement("button");b.className="hand";b.textContent=f.hand.split("").join(" ");b.setAttribute("aria-label","Give Qwen "+f.hand.split("").join(" and "));b.onclick=()=>pick(k);$("hands").append(b)});
+const dif=document.createElement("button");dif.id="diff";dif.textContent="Show only what changed";dif.onclick=()=>{only=!only;sync()};$("hands").append(dif);
+function sync(){[...document.querySelectorAll(".hand")].forEach((b,k)=>b.setAttribute("aria-pressed",k===hand));dif.setAttribute("aria-pressed",only)}
+function pick(k){hand=k;sync();T=still?36:0;playing=!still}
+$("play").onclick=()=>{T=0;playing=true};$("t").oninput=e=>{playing=false;T=+e.target.value};
+cv.onpointerdown=e=>{drag=[e.clientX,e.clientY,yaw,pitch];cv.setPointerCapture(e.pointerId)};cv.onpointermove=e=>{if(drag){yaw=drag[2]+(e.clientX-drag[0])*.006;pitch=Math.max(-.6,Math.min(1.35,drag[3]+(e.clientY-drag[1])*.005))}};cv.onpointerup=cv.onpointercancel=()=>drag=null;
+let was=performance.now();if(still)T=36;hand=2;sync();
+function frame(now){const dt=Math.min(60,Math.max(0,now-was));was=now;if(playing){T=Math.min(36,T+dt/1000*6);if(T>=36)playing=false}if(gl)paint(now);hud();requestAnimationFrame(frame)}
+requestAnimationFrame(frame);
+</script></body></html>

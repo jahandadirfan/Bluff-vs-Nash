@@ -5,11 +5,21 @@ import { expand, Hand } from "./components/Hand";
 import { Oracle } from "./components/Oracle";
 import { Table } from "./components/Table";
 import { XRayView } from "./components/XRayView";
+import { MindReader } from "./mind/MindReader";
 import type { GameOut, Move, Step, View, XRay } from "./types";
 
 const STEP_MS = { play: 1100, call: 1700, pass: 450 };
 
+type Mode = "table" | "mind";
+
 export default function App() {
+  const [mode, setMode] = useState<Mode>(window.location.hash === "#mind" ? "mind" : "table");
+  const [visited, setVisited] = useState(mode === "mind");
+  const go = (next: Mode) => {
+    if (next === "mind") setVisited(true);
+    window.history.replaceState(null, "", next === "mind" ? "#mind" : window.location.pathname);
+    setMode(next);
+  };
   const [players, setPlayers] = useState(5);
   const [gameId, setGameId] = useState<string | null>(null);
   const [view, setView] = useState<View | null>(null);
@@ -102,7 +112,15 @@ export default function App() {
         <div className="brand">
           <span className="brand-eye">◉</span> Glass Mind <b>Bluff</b>
         </div>
-        <div className="controls">
+        <nav className="tabs" aria-label="Game">
+          <button aria-pressed={mode === "table"} onClick={() => go("table")}>
+            The table
+          </button>
+          <button aria-pressed={mode === "mind"} onClick={() => go("mind")}>
+            Mind Reader
+          </button>
+        </nav>
+        <div className="controls" hidden={mode === "mind"}>
           <label>
             Players
             <select value={players} onChange={(e) => setPlayers(Number(e.target.value))}>
@@ -124,13 +142,18 @@ export default function App() {
         </div>
       </header>
 
-      {error && (
+      {visited && (
+        <div hidden={mode !== "mind"}>
+          <MindReader />
+        </div>
+      )}
+      {mode === "table" && error && (
         <div className="toast" onClick={() => setError(null)}>
           {error}
         </div>
       )}
 
-      {!view && (
+      {mode === "table" && !view && (
         <main className="intro">
           <h1>
             Play Bluff against AIs.
@@ -156,7 +179,7 @@ export default function App() {
         </main>
       )}
 
-      {view && (
+      {mode === "table" && view && (
         <main className="board">
           <div className="play-col">
             <Table view={view} live={live} />
@@ -175,7 +198,7 @@ export default function App() {
         </main>
       )}
 
-      {xray && view && <XRayView view={view} xray={xray} onClose={() => setXray(null)} />}
+      {mode === "table" && xray && view && <XRayView view={view} xray={xray} onClose={() => setXray(null)} />}
     </div>
   );
 }
