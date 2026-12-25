@@ -7,7 +7,7 @@ on:
 
 jobs:
   check:
-    runs-on: macos-15   # Apple Silicon, same platform as the dev machine (macos-14 is retired)
+    runs-on: ubuntu-24.04   # Linux: GitHub's Macs were often unavailable (D44)
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6

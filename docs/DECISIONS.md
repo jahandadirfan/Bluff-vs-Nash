@@ -148,6 +148,8 @@ phases that need them, to keep installs and CI fast.
 
 ## D8 — CI on GitHub Actions, macOS arm64
 
+**Update (2026-12-24):** the check now runs on Linux (D44). This entry records the first setup.
+
 CI runs the same four checks you run locally (`ruff check`, `ruff format --check`, `mypy`, `pytest`) on every push and
 pull request.
 - `uv sync --locked` fails if `uv.lock` is out of date with `pyproject.toml`, so the lockfile can't drift.
@@ -1684,3 +1686,21 @@ dropped the orange and purple.
 **Tests.** A neuron counts only if both halves agree; each hand is read by the probes that never saw it; the page's
 arrays line up; donors come in both kinds and their number is a lie for the receiver; a transplant gives exactly the
 donor's state.
+
+## D44 — The automatic check moves from Mac to Linux
+
+**What.** The GitHub check runs on `ubuntu-24.04` instead of `macos-15`. Its steps are unchanged: locked install,
+lint, format, types, tests, web build.
+
+**Why.** Three runs failed because GitHub had no free Mac within 15 minutes, two of them in a row on one push. No step
+ran, yet the project showed a red X. A check that often can't start says nothing about the code.
+
+**Why this option.** Linux runners are far easier to get and are also free for public repos. Development and the
+recorded results stay on an Apple Silicon Mac, so a Linux check adds a second platform instead of repeating the first.
+Running on both was rejected: the Mac job would bring the red X back. The version is pinned, not `ubuntu-latest`, so
+the system changes only when we change it.
+
+**Trade-offs.** A bug that appears only on a Mac is no longer caught by GitHub, so the full checks must be run on the
+Mac before a push. On Linux the locked PyTorch also brings NVIDIA's libraries, a download of several gigabytes that
+the check doesn't use. A CPU-only build would avoid it, but would also take the graphics card away from anyone
+reproducing the probes on Linux, so the lockfile stays as it is.
